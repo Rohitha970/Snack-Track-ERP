@@ -1,0 +1,135 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: snacktrack-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+      POSTGRES_DB: snacktrack
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backups:/backups
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d snacktrack"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://postgres@db:5432/snacktrack
+      DATABASE_ADMIN_URL: postgresql://postgres@db:5432/snacktrack
+      DATABASE_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in the environment}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the environment}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the environment}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS in the environment}
+      BOOTSTRAP_OWNER_EMAIL: ${BOOTSTRAP_OWNER_EMAIL:-}
+      BOOTSTRAP_OWNER_NAME: ${BOOTSTRAP_OWNER_NAME:-}
+      BOOTSTRAP_OWNER_PASSWORD: ${BOOTSTRAP_OWNER_PASSWORD:-}
+      FACTORY_NAME: ${FACTORY_NAME:-}
+      FACTORY_GSTIN: ${FACTORY_GSTIN:-}
+      FACTORY_STATE: ${FACTORY_STATE:-}
+      FACTORY_STATE_CODE: ${FACTORY_STATE_CODE:-}
+      FACTORY_ADDRESS: ${FACTORY_ADDRESS:-}
+      FACTORY_PHONE: ${FACTORY_PHONE:-}
+      FACTORY_EMAIL: ${FACTORY_EMAIL:-}
+    restart: "no"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python -m app.provision_database_role --validate-only
+        python -m app.provision_database_role
+        python -m app.seed
+        python -m app.provision_database_role
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: snacktrack-backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://snacktrack_app@db:5432/snacktrack
+      PGPASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in the environment}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the environment}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the environment}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS in the environment}
+    ports:
+      - "127.0.0.1:15000:5000"
+    restart: unless-stopped
+    command: ["gunicorn", "--workers", "2", "--timeout", "120", "--access-logfile", "-", "--error-logfile", "-", "--bind", "0.0.0.0:5000", "app:create_app()"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: snacktrack-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5173:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  backup:
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+      PGDATABASE: snacktrack
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - ./backups:/backups
+    restart: unless-stopped
+    command:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          stamp=$$(date -u +%Y%m%dT%H%M%SZ)-$$$$
+          tmp="/backups/.snacktrack-$$stamp.dump.tmp"
+          listing="$$tmp.list"
+          final="/backups/snacktrack-$$stamp.dump"
+          if pg_dump -Fc -f "$$tmp" && pg_restore --list "$$tmp" > "$$listing" && grep -q ' TABLE public users ' "$$listing" && mv "$$tmp" "$$final"; then
+            rm -f "$$listing"
+            echo "Backup completed: $$stamp"
+          else
+            rm -f "$$tmp" "$$listing"
+            echo "Backup failed: $$stamp" >&2
+          fi
+          sleep "$$BACKUP_INTERVAL_SECONDS"
+        done
+
+volumes:
+  pgdata:

@@ -1,0 +1,54 @@
+.env
+**/.env
+**/instance/
+**/__pycache__/
+**/.pytest_cache/
+**/node_modules/
+**/dist/
+/backups/*
+!/backups/.gitkeep
+
+# Private credentials and local configuration
+.env.*
+!.env.example
+**/.env.*
+!**/.env.example
+
+# Local authentication and request files
+token.txt
+req.json
+
+# Browser testing profiles
+.browser-e2e-profile*/
+**/.browser-e2e-profile*/
+
+# Python generated files
+.pytest_cache/
+**/.pytest_cache/
+**/__pycache__/
+*.pyc
+
+# Local database and backup files
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.dump
+
+
+docker-compose.yml.before-fix
+
+# Local demo script containing authentication token
+seed-demo.js
+
+# Backup source files
+*.backup
+*.backup.*
+*.tsbuildinfo
+frontend/form-fields-audit.txt
+
+# Local diagnostic script containing hardcoded login credentials
+backend/stock_check.py
+
+# Local database diagnostic script
+/backend/debug_db.py

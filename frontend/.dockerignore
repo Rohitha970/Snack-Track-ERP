@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+coverage/
+.playwright/
+test-results/
+playwright-report/
+e2e-workflow.cjs
