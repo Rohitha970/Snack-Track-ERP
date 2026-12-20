@@ -105,52 +105,76 @@ export const AuditorReports: React.FC<{ isReadOnly?: boolean; refreshTrigger?: n
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-end gap-2">
           {reportTab === "audit" ? (
             <>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Search audit log..."
-                  value={auditSearch}
-                  onChange={(e) => setAuditSearch(e.target.value)}
-                  className="pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
-                />
+              <div>
+                <label htmlFor="audit-search-input" className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Search Audit Log
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="audit-search-input"
+                    type="text"
+                    placeholder="Search audit log..."
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    className="pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                  />
+                </div>
               </div>
-              <select
-                value={auditEntity}
-                onChange={(e) => setAuditEntity(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
-              >
-                <option value="">All Entities</option>
-                <option value="SALES_ORDER">Sales Orders</option>
-                <option value="INVOICE">Invoices</option>
-                <option value="PAYMENT">Customer Payments</option>
-                <option value="PURCHASE">Purchases</option>
-                <option value="PURCHASE_ORDER">Purchase Orders</option>
-                <option value="SUPPLIER_PAYMENT">Supplier Payments</option>
-                <option value="PRODUCTION_RUN">Production Runs</option>
-                <option value="STOCK_ADJUSTMENT">Stock Adjustments</option>
-              </select>
+              <div>
+                <label htmlFor="audit-entity-select" className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Entity Type
+                </label>
+                <select
+                  id="audit-entity-select"
+                  value={auditEntity}
+                  onChange={(e) => setAuditEntity(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                >
+                  <option value="">All Entities</option>
+                  <option value="SALES_ORDER">Sales Orders</option>
+                  <option value="INVOICE">Invoices</option>
+                  <option value="PAYMENT">Customer Payments</option>
+                  <option value="PURCHASE">Purchases</option>
+                  <option value="PURCHASE_ORDER">Purchase Orders</option>
+                  <option value="SUPPLIER_PAYMENT">Supplier Payments</option>
+                  <option value="PRODUCTION_RUN">Production Runs</option>
+                  <option value="STOCK_ADJUSTMENT">Stock Adjustments</option>
+                </select>
+              </div>
               <button onClick={() => loadReport()} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">
                 Filter
               </button>
             </>
           ) : (
             <>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
-              />
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
-              />
+              <div>
+                <label htmlFor="report-start-date" className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  From Date
+                </label>
+                <input
+                  id="report-start-date"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="report-end-date" className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  To Date
+                </label>
+                <input
+                  id="report-end-date"
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                />
+              </div>
               <button onClick={() => loadReport()} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">
                 Apply
               </button>

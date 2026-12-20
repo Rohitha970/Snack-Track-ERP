@@ -336,6 +336,15 @@ export interface Invoice {
   customer_name: string;
   customer_gstin?: string;
   customer_phone?: string;
+  customer_email?: string;
+  customer_address?: string;
+  company_snapshot?: {
+    name?: string;
+    gstin?: string;
+    address?: string;
+    state_name?: string;
+    state_code?: string;
+  };
   invoice_date: string;
   due_date?: string;
   place_of_supply_state: string;

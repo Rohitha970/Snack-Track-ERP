@@ -1,12 +1,29 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Factory, ShieldCheck, Smartphone, Wrench, FileSpreadsheet, Crown,
   ArrowRight, Lock, Mail, Eye, EyeOff, Sparkles, Boxes, TrendingUp,
-  ClipboardCheck, CheckCircle2, ChevronLeft, UserRoundPlus,
+  ClipboardCheck, CheckCircle2, ChevronLeft, UserRoundPlus, Clock,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { apiFetch } from "../api/client";
+import {
+  apiFetch,
+  clearDemoExpiryAt,
+  formatDemoHoursMinutes,
+  getDemoRemainingSeconds,
+  getDemoWorkspace,
+  isDemoActive,
+  setDemoExpiryAt,
+  setDemoWorkspace,
+} from "../api/client";
+
+const DEMO_DEFAULT_ACCOUNTS: Record<string, string> = {
+  owner: "owner@snacktrack.in",
+  admin: "admin@snacktrack.in",
+  salesman: "salesman.a@snacktrack.in",
+  production_supervisor: "supervisor@snacktrack.in",
+  auditor: "auditor@snacktrack.in",
+};
 
 const ROLE_OPTIONS = [
   { role: "Factory Owner", value: "owner", desc: "Executive overview, KPIs, alerts and analytics", icon: Crown, badge: "Executive", detail: "A complete view of factory performance and business health." },
@@ -18,9 +35,10 @@ const ROLE_OPTIONS = [
 
 export const LoginScreen: React.FC = () => {
   const { login, logout } = useAuth();
+  const initialDemoActive = isDemoActive();
   const [selectedRole, setSelectedRole] = useState<(typeof ROLE_OPTIONS)[number]["value"] | null>(null);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(initialDemoActive ? "owner@snacktrack.in" : "");
+  const [password, setPassword] = useState(initialDemoActive ? "snack123" : "");
   const [error, setError] = useState<string | null>(null);
   const [registering, setRegistering] = useState(false);
   const [registrationName, setRegistrationName] = useState("");
@@ -30,6 +48,71 @@ export const LoginScreen: React.FC = () => {
   const [registrationSuccess, setRegistrationSuccess] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [demoActive, setDemoActive] = useState(initialDemoActive);
+  const [demoExpiredNotice, setDemoExpiredNotice] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState<Record<string, string>>(DEMO_DEFAULT_ACCOUNTS);
+  const [demoPassword, setDemoPassword] = useState("snack123");
+  const [demoRemaining, setDemoRemaining] = useState(() => (initialDemoActive ? getDemoRemainingSeconds() : 0));
+
+  useEffect(() => {
+    if (getDemoWorkspace() && getDemoRemainingSeconds() <= 0) {
+      setDemoWorkspace(null);
+      clearDemoExpiryAt();
+      setDemoActive(false);
+      setDemoExpiredNotice(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!demoActive) {
+      setDemoRemaining(0);
+      return;
+    }
+    const tick = () => {
+      const rem = getDemoRemainingSeconds();
+      setDemoRemaining(rem);
+      if (rem <= 0) {
+        setDemoWorkspace(null);
+        clearDemoExpiryAt();
+        setDemoActive(false);
+        setDemoExpiredNotice(true);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [demoActive]);
+
+  const leaveDemoMode = () => {
+    setDemoWorkspace(null);
+    clearDemoExpiryAt();
+    setDemoActive(false);
+    setDemoExpiredNotice(false);
+    setEmail("");
+    setPassword("");
+    setSelectedRole(null);
+    setError(null);
+  };
+
+  const startInteractiveDemo = async () => {
+    setError(null);
+    setDemoExpiredNotice(false);
+    setSubmitting(true);
+    try {
+      const result = await apiFetch<{ workspace_token: string; expires_in_seconds: number; accounts: Record<string, string>; password: string }>("/demo/start", { method: "POST" });
+      setDemoWorkspace(result.workspace_token);
+      setDemoExpiryAt(result.expires_in_seconds ?? 7200);
+      setDemoAccounts(result.accounts || DEMO_DEFAULT_ACCOUNTS);
+      setDemoPassword(result.password || "snack123");
+      setDemoRemaining(result.expires_in_seconds ?? 7200);
+      setDemoActive(true);
+      setSelectedRole("owner");
+      setEmail(result.accounts.owner);
+      setPassword(result.password);
+    } catch (err: any) {
+      setError(err.message || "Could not start the interactive demo.");
+    } finally { setSubmitting(false); }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,11 +206,62 @@ export const LoginScreen: React.FC = () => {
                   </motion.section>
                 ) : (
                   <motion.section key="login" initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -14 }} transition={{ duration: .2 }} className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xl shadow-slate-900/[0.06] sm:p-7 xl:p-8">
+                    <div className="mb-5 rounded-2xl border border-orange-200 bg-orange-50/70 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="max-w-lg">
+                          <p className="text-sm font-extrabold text-slate-900">Explore the live interactive demo</p>
+                          <p className="mt-1 text-xs text-slate-600">Start a private temporary workspace. All five roles share its sample business data.</p>
+                          <p className="mt-2 text-xs text-slate-700">
+                            <strong>Demo Access:</strong> Your demo workspace remains active for 2 hours from the time you start the demo. After expiry, the workspace is automatically removed.
+                          </p>
+                        </div>
+                        <button type="button" onClick={startInteractiveDemo} disabled={submitting} className="rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-bold text-white shadow hover:bg-orange-700 disabled:opacity-60">{submitting ? "Preparing…" : demoActive ? "Start a New Demo" : "Start Interactive Demo"}</button>
+                      </div>
+                      {demoExpiredNotice && !demoActive && (
+                        <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                          <strong>Previous demo expired:</strong> Your 2-hour demo workspace has expired and was automatically removed. Click <strong>Start Interactive Demo</strong> to launch a fresh workspace, or sign in with regular ERP credentials below.
+                        </div>
+                      )}
+                      {demoActive && (() => {
+                        const { hours, minutes } = formatDemoHoursMinutes(demoRemaining);
+                        const warn = demoRemaining > 0 && demoRemaining <= 15 * 60;
+                        return (
+                          <div className="mt-3 rounded-xl bg-white/90 border border-orange-100 p-3 text-[11px] text-slate-600 space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-bold text-emerald-700 flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5" />
+                                Private demo workspace active · Remaining:{" "}
+                                <span className={`font-mono ${warn ? "text-rose-700" : "text-emerald-800"}`}>
+                                  {hours}h {minutes}m
+                                </span>
+                              </p>
+                              <button
+                                type="button"
+                                onClick={leaveDemoMode}
+                                className="text-[11px] font-semibold text-slate-500 hover:text-rose-700 underline"
+                              >
+                                Leave demo mode
+                              </button>
+                            </div>
+                            <p>Password for all demo roles: <strong>{demoPassword}</strong> (click any role card below to autofill)</p>
+                            <p>Owner: {demoAccounts.owner} · Admin: {demoAccounts.admin} · Salesman: {demoAccounts.salesman}</p>
+                            <p>Production: {demoAccounts.production_supervisor} · Auditor: {demoAccounts.auditor}</p>
+                          </div>
+                        );
+                      })()}
+                    </div>
                     <div className="mb-4 flex items-center justify-between"><p className="text-xs font-bold uppercase tracking-[.15em] text-slate-500">01 <span className="mx-1 text-orange-500">/</span> Select your role</p><span className="text-[10px] font-semibold text-slate-400">5 ACCESS TYPES</span></div>
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                      {ROLE_OPTIONS.map((option, index) => {
+                      {ROLE_OPTIONS.map((option) => {
                         const Icon = option.icon; const active = selectedRole === option.value;
-                        return <motion.button key={option.value} type="button" onClick={() => { setSelectedRole(option.value); setError(null); }} aria-pressed={active} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} transition={{ type: "spring", stiffness: 380, damping: 24 }} className={`group relative min-h-[142px] overflow-hidden rounded-2xl border p-3.5 text-left transition-all duration-200 sm:p-4 ${active ? "border-orange-500 bg-gradient-to-br from-orange-50 to-white shadow-lg shadow-orange-500/10 ring-2 ring-orange-500/15" : "border-slate-200 bg-white hover:border-orange-300 hover:bg-orange-50/40 hover:shadow-md"}`}>
+                        return <motion.button key={option.value} type="button" onClick={() => {
+                          setSelectedRole(option.value);
+                          setError(null);
+                          if (demoActive) {
+                            setEmail(demoAccounts[option.value] || DEMO_DEFAULT_ACCOUNTS[option.value] || "");
+                            setPassword(demoPassword);
+                          }
+                        }} aria-pressed={active} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} transition={{ type: "spring", stiffness: 380, damping: 24 }} className={`group relative min-h-[142px] overflow-hidden rounded-2xl border p-3.5 text-left transition-all duration-200 sm:p-4 ${active ? "border-orange-500 bg-gradient-to-br from-orange-50 to-white shadow-lg shadow-orange-500/10 ring-2 ring-orange-500/15" : "border-slate-200 bg-white hover:border-orange-300 hover:bg-orange-50/40 hover:shadow-md"}`}>
                           {active && <span className="absolute right-3 top-3"><CheckCircle2 className="h-4 w-4 text-orange-600" /></span>}
                           <span className={`mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${active ? "bg-orange-600 text-white shadow-md shadow-orange-600/20" : "bg-slate-100 text-slate-600 group-hover:bg-orange-100 group-hover:text-orange-700"}`}><Icon className="h-[18px] w-[18px]" /></span>
                           <span className="block pr-2 text-xs font-extrabold leading-snug text-slate-900 sm:text-[13px]">{option.role}</span>

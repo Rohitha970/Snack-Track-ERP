@@ -16,9 +16,12 @@ import {
   Settings,
   Tag,
   Package,
+  Printer,
 } from "lucide-react";
 import { apiFetch, ApiError, downloadFile, formatINR } from "../api/client";
 import { Modal, MotionCard, StatusBadge } from "../components/UI";
+import { TaxInvoiceModal } from "../components/TaxInvoiceModal";
+import { EInvoiceModal } from "../components/EInvoiceModal";
 import {
   Customer,
   CustomerPrice,
@@ -108,7 +111,8 @@ export const AdminWorkspace: React.FC<{ onNavigate?: (tab: string) => void; refr
   const [spayMode, setSpayMode] = useState<string>("NEFT_RTGS");
   const [spayRef, setSpayRef] = useState<string>("");
 
-  // e-Invoice / e-Way Bill Modal
+  // Tax Invoice Print / PDF Preview & e-Invoice / e-Way Bill Modals
+  const [previewInv, setPreviewInv] = useState<Invoice | null>(null);
   const [ewayInv, setEwayInv] = useState<Invoice | null>(null);
 
   // Cancel Credit Note Modal
@@ -653,23 +657,30 @@ export const AdminWorkspace: React.FC<{ onNavigate?: (tab: string) => void; refr
       {/* TAB: ORDERS */}
       {subTab === "orders" && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200">
-            <div className="relative flex-1 min-w-[200px] max-w-sm">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search order #, customer, salesman..."
-                value={orderSearch}
-                onChange={(e) => setOrderSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
-              />
+          <div className="flex flex-wrap items-end justify-between gap-3 bg-white p-3.5 rounded-xl border border-slate-200">
+            <div className="flex-1 min-w-[220px] max-w-sm">
+              <label htmlFor="admin-order-search" className="block text-[11px] font-bold text-slate-600 mb-1">
+                Search Orders
+              </label>
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  id="admin-order-search"
+                  type="text"
+                  placeholder="Search order #, customer, salesman..."
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
+                />
+              </div>
             </div>
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-500 mr-1">Status:</span>
               {["ALL", "SUBMITTED", "APPROVED", "INVOICED", "PARTIAL_DISPATCH", "DISPATCHED", "REJECTED"].map((st) => (
                 <button
                   key={st}
                   onClick={() => setOrderStatusFilter(st)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${
                     orderStatusFilter === st ? "bg-orange-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
                 >
@@ -807,15 +818,21 @@ export const AdminWorkspace: React.FC<{ onNavigate?: (tab: string) => void; refr
       {/* TAB: INVOICES & DISPATCH */}
       {subTab === "invoices" && (
         <div className="space-y-4">
-          <div className="bg-white p-3 rounded-xl border border-slate-200 flex items-center gap-2">
-            <Search className="w-4 h-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Filter invoices by invoice number or customer..."
-              value={invoiceSearch}
-              onChange={(e) => setInvoiceSearch(e.target.value)}
-              className="flex-1 text-xs focus:outline-none"
-            />
+          <div className="bg-white p-3.5 rounded-xl border border-slate-200">
+            <label htmlFor="admin-invoice-search" className="block text-[11px] font-bold text-slate-600 mb-1">
+              Search GST Invoices
+            </label>
+            <div className="flex items-center gap-2 border border-slate-200 rounded-lg px-3 py-1.5">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                id="admin-invoice-search"
+                type="text"
+                placeholder="Filter invoices by invoice number or customer..."
+                value={invoiceSearch}
+                onChange={(e) => setInvoiceSearch(e.target.value)}
+                className="flex-1 text-xs focus:outline-none"
+              />
+            </div>
           </div>
 
           {filteredInvoices.length === 0 ? (
@@ -890,10 +907,16 @@ export const AdminWorkspace: React.FC<{ onNavigate?: (tab: string) => void; refr
 
                 <div className="mt-4 flex flex-wrap justify-end gap-2">
                   <button
+                    onClick={() => setPreviewInv(inv)}
+                    className="px-3 py-2 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-xs font-bold text-orange-800 flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Tax Invoice / Print PDF
+                  </button>
+                  <button
                     onClick={() => downloadFile(`/invoices/${inv.id}/pdf`, `Invoice_${inv.invoice_number.replace(/\//g, "_")}.pdf`)}
                     className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
                   >
-                    <FileText className="w-3.5 h-3.5 text-orange-600" /> PDF Invoice
+                    <FileText className="w-3.5 h-3.5 text-orange-600" /> Download PDF
                   </button>
                   <button
                     onClick={() => shareWhatsApp(inv)}
@@ -1639,13 +1662,19 @@ export const AdminWorkspace: React.FC<{ onNavigate?: (tab: string) => void; refr
                 </div>
               </div>
             ))}
-            <input
-              type="text"
-              placeholder="Order notes"
-              value={editNotes}
-              onChange={(e) => setEditNotes(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border text-sm"
-            />
+            <div>
+              <label htmlFor="verify-order-notes" className="block text-xs font-bold text-slate-600 mb-1">
+                Order Notes <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                id="verify-order-notes"
+                type="text"
+                placeholder="Order notes"
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border text-sm"
+              />
+            </div>
             <div className="flex flex-wrap justify-end gap-2">
               <button onClick={() => setVerifyingOrder(null)} className="px-4 py-2 rounded-xl border text-sm">
                 Cancel
@@ -1678,53 +1707,83 @@ export const AdminWorkspace: React.FC<{ onNavigate?: (tab: string) => void; refr
           <form onSubmit={handleDispatchSubmit} className="space-y-4">
             <div className="space-y-2">
               {dispatchLines.map((dl, idx) => (
-                <div key={dl.invoice_item_id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border">
+                <div key={dl.invoice_item_id} className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border">
                   <div>
                     <p className="text-sm font-semibold">{dl.product_name}</p>
                     <p className="text-xs font-mono text-slate-500">Remaining to dispatch: {dl.remaining} pkts</p>
                   </div>
-                  <input
-                    type="number"
-                    min="0"
-                    max={dl.remaining}
-                    step="1"
-                    value={dl.qty}
-                    onChange={(e) => {
-                      const next = [...dispatchLines];
-                      next[idx].qty = Number(e.target.value);
-                      setDispatchLines(next);
-                    }}
-                    className="w-28 px-3 py-1.5 rounded-lg border text-sm font-mono bg-white"
-                  />
+                  <div>
+                    <label htmlFor={`dispatch-qty-${dl.invoice_item_id}`} className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                      Dispatch Qty (pkts) *
+                    </label>
+                    <input
+                      id={`dispatch-qty-${dl.invoice_item_id}`}
+                      type="number"
+                      min="0"
+                      max={dl.remaining}
+                      step="1"
+                      value={dl.qty}
+                      onChange={(e) => {
+                        const next = [...dispatchLines];
+                        next[idx].qty = Number(e.target.value);
+                        setDispatchLines(next);
+                      }}
+                      className="w-28 px-3 py-1.5 rounded-lg border text-sm font-mono bg-white"
+                    />
+                  </div>
                 </div>
               ))}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="dispatch-vehicle-no" className="block text-xs font-bold text-slate-600 mb-1">
+                  Vehicle Number <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  id="dispatch-vehicle-no"
+                  placeholder="Vehicle No (e.g. TN-45-AB-1234)"
+                  value={vehicleNo}
+                  onChange={(e) => setVehicleNo(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label htmlFor="dispatch-driver-name" className="block text-xs font-bold text-slate-600 mb-1">
+                  Driver Name <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  id="dispatch-driver-name"
+                  placeholder="Driver Name"
+                  value={driverName}
+                  onChange={(e) => setDriverName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="dispatch-tracking-ref" className="block text-xs font-bold text-slate-600 mb-1">
+                  LR / Tracking Ref <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  id="dispatch-tracking-ref"
+                  placeholder="LR / Tracking Ref"
+                  value={trackingRef}
+                  onChange={(e) => setTrackingRef(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="dispatch-notes-input" className="block text-xs font-bold text-slate-600 mb-1">
+                Dispatch Remarks <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
               <input
-                placeholder="Vehicle No (e.g. TN-45-AB-1234)"
-                value={vehicleNo}
-                onChange={(e) => setVehicleNo(e.target.value)}
-                className="px-3 py-2 rounded-xl border text-xs font-mono"
-              />
-              <input
-                placeholder="Driver Name"
-                value={driverName}
-                onChange={(e) => setDriverName(e.target.value)}
-                className="px-3 py-2 rounded-xl border text-xs"
-              />
-              <input
-                placeholder="LR / Tracking Ref"
-                value={trackingRef}
-                onChange={(e) => setTrackingRef(e.target.value)}
-                className="px-3 py-2 rounded-xl border text-xs font-mono"
+                id="dispatch-notes-input"
+                placeholder="Dispatch remarks (optional)"
+                value={dispatchNotes}
+                onChange={(e) => setDispatchNotes(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border text-xs"
               />
             </div>
-            <input
-              placeholder="Dispatch remarks (optional)"
-              value={dispatchNotes}
-              onChange={(e) => setDispatchNotes(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border text-xs"
-            />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setDispatchInv(null)} className="px-4 py-2 rounded-xl border text-sm">
                 Cancel
@@ -1900,17 +1959,28 @@ export const AdminWorkspace: React.FC<{ onNavigate?: (tab: string) => void; refr
         </form>
       </Modal>
 
+      {/* MODAL: TAX INVOICE PRINT / PDF PREVIEW */}
+      <TaxInvoiceModal
+        invoice={previewInv}
+        invoices={invoices}
+        settings={settings}
+        customers={customers}
+        onClose={() => setPreviewInv(null)}
+        onSelectInvoice={(inv) => setPreviewInv(inv)}
+        onDownloadPdf={(inv) =>
+          downloadFile(`/invoices/${inv.id}/pdf`, `Invoice_${inv.invoice_number.replace(/\//g, "_")}.pdf`)
+        }
+      />
+
       {/* MODAL: e-Invoice / e-Way Bill JSON */}
-      <Modal
-        open={Boolean(ewayInv)}
+      <EInvoiceModal
+        invoice={ewayInv}
+        invoices={invoices}
+        settings={settings}
+        customers={customers}
         onClose={() => setEwayInv(null)}
-        title={`e-Invoice & e-Way Bill Payload — ${ewayInv?.invoice_number || ""}`}
-        subtitle={`IRN Hash: ${ewayInv?.irn_mock_hash || ""}`}
-      >
-        <pre className="p-4 rounded-xl bg-slate-900 text-emerald-300 text-xs font-mono overflow-x-auto">
-          {JSON.stringify(ewayInv?.eway_bill_json || {}, null, 2)}
-        </pre>
-      </Modal>
+        onSelectInvoice={(inv) => setEwayInv(inv)}
+      />
 
       {/* MODAL: CREDIT NOTE CANCELLATION */}
       <Modal
@@ -1920,14 +1990,20 @@ export const AdminWorkspace: React.FC<{ onNavigate?: (tab: string) => void; refr
         subtitle="Audit rule: Posted GST invoices are never deleted; a Credit Note reverses the entry."
       >
         <form onSubmit={handleCancelInvoice} className="space-y-4">
-          <input
-            type="text"
-            required
-            value={cancelReason}
-            onChange={(e) => setCancelReason(e.target.value)}
-            placeholder="Reason for Credit Note"
-            className="w-full px-3 py-2 rounded-xl border text-sm"
-          />
+          <div>
+            <label htmlFor="credit-note-reason" className="block text-xs font-bold text-slate-600 mb-1">
+              Cancellation / Credit Note Reason <span className="text-rose-500">*</span>
+            </label>
+            <input
+              id="credit-note-reason"
+              type="text"
+              required
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Reason for Credit Note"
+              className="w-full px-3 py-2 rounded-xl border text-sm"
+            />
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCancelInv(null)} className="px-4 py-2 rounded-xl border text-sm">
               Back

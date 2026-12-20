@@ -91,13 +91,32 @@ export const ProductionFloor: React.FC<{ refreshTrigger?: number }> = ({ refresh
   const [poExpectedDate, setPoExpectedDate] = useState<string>("");
   const [poNotes, setPoNotes] = useState<string>("");
   const [poLines, setPoLines] = useState<Array<{ item_id: number; qty: number; unit: string; rate: number; gst_rate: number }>>([]);
+  const [poErrors, setPoErrors] = useState<{
+    supplier?: string;
+    expectedDate?: string;
+    lines?: Array<{ item?: string; qty?: string; rate?: string }>;
+  }>({});
 
   // Receive GRN Modal
   const [receivingPo, setReceivingPo] = useState<PurchaseOrder | null>(null);
   const [grnSupInvNo, setGrnSupInvNo] = useState("");
   const [grnLines, setGrnLines] = useState<
-    Array<{ po_item_id: number; item_name: string; pending_qty: number; qty: number; unit: string; rate: number; batch_number: string; expiry_date: string }>
+    Array<{
+      po_item_id: number;
+      item_name: string;
+      pending_qty: number;
+      qty: number;
+      unit: string;
+      rate: number;
+      gst_rate: number;
+      batch_number: string;
+      expiry_date: string;
+    }>
   >([]);
+  const [grnErrors, setGrnErrors] = useState<{
+    general?: string;
+    lines?: Array<{ qty?: string; rate?: string }>;
+  }>({});
 
   // New Material & Stock Adjustment Modals
   const [showNewItemModal, setShowNewItemModal] = useState(false);
@@ -131,6 +150,7 @@ const [editItemForm, setEditItemForm] = useState({
   const [bomBatchName, setBomBatchName] = useState("Standard Production Batch");
   const [bomExpectedQty, setBomExpectedQty] = useState<number>(200);
   const [bomItems, setBomItems] = useState<Array<{ item_id: number; qty_per_batch: number; unit: string; role: "RAW_MATERIAL" | "PACKAGING" }>>([]);
+  const [bomErrors, setBomErrors] = useState<{ product?: string; batch?: string; yield?: string; lines?: Array<{ item?: string; qty?: string }> }>({});
 
   const loadAll = async () => {
     try {
@@ -338,7 +358,7 @@ const [editItemForm, setEditItemForm] = useState({
   };
 
   const openNewPoModal = () => {
-    const rm = items.find((i) => i.item_type !== "FINISHED_GOOD");
+    const rm = items.find((i) => i.item_type === "RAW_MATERIAL") || items.find((i) => i.item_type !== "FINISHED_GOOD");
     setPoLines(
       rm
         ? [{ item_id: rm.id, qty: 20, unit: rm.base_unit, rate: rm.last_purchase_rate || rm.weighted_avg_rate || 0, gst_rate: rm.gst_rate }]
@@ -346,12 +366,34 @@ const [editItemForm, setEditItemForm] = useState({
     );
     setPoExpectedDate("");
     setPoNotes("");
+    setPoErrors({});
     setShowPoModal(true);
   };
 
   const handleCreatePo = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
+
+    // Validation
+    const lineErrors = poLines.map((pl) => {
+      const errs: { item?: string; qty?: string; rate?: string } = {};
+      if (!pl.item_id || pl.item_id <= 0) errs.item = "Please select a material or item.";
+      if (!Number.isFinite(pl.qty) || pl.qty <= 0) errs.qty = "Order Quantity must be greater than 0.";
+      if (!Number.isFinite(pl.rate) || pl.rate < 0) errs.rate = "Purchase Price per Unit must be 0 or greater.";
+      return errs;
+    });
+    const hasLineError = lineErrors.some((err) => Object.keys(err).length > 0);
+    const newErrors: { supplier?: string; expectedDate?: string; lines?: Array<{ item?: string; qty?: string; rate?: string }> } = {};
+    if (!poSupplierId || poSupplierId <= 0) newErrors.supplier = "Please select a supplier.";
+    if (poLines.length === 0) {
+      newErrors.supplier = newErrors.supplier
+        ? `${newErrors.supplier} Add at least one purchase order item.`
+        : "Add at least one purchase order item.";
+    }
+    if (hasLineError) newErrors.lines = lineErrors;
+    setPoErrors(newErrors);
+    if (newErrors.supplier || newErrors.expectedDate || hasLineError) return;
+
     try {
       const res = await apiFetch<{ purchase_order: PurchaseOrder }>("/purchase-orders", {
         method: "POST",
@@ -373,6 +415,7 @@ const [editItemForm, setEditItemForm] = useState({
   const openReceiveModal = (po: PurchaseOrder) => {
     setReceivingPo(po);
     setGrnSupInvNo("");
+    setGrnErrors({});
     setGrnLines(
       po.items
         .filter((i) => i.pending_qty > 0)
@@ -383,6 +426,7 @@ const [editItemForm, setEditItemForm] = useState({
           qty: i.pending_qty,
           unit: i.unit,
           rate: i.rate,
+          gst_rate: i.gst_rate ?? 0,
           batch_number: "",
           expiry_date: "",
         }))
@@ -393,6 +437,29 @@ const [editItemForm, setEditItemForm] = useState({
     e.preventDefault();
     if (!receivingPo) return;
     setMsg(null);
+
+    const lineErrors = grnLines.map((gl) => {
+      const errs: { qty?: string; rate?: string } = {};
+      if (!Number.isFinite(gl.qty) || gl.qty < 0) {
+        errs.qty = "Received Quantity cannot be negative.";
+      } else if (gl.qty > gl.pending_qty) {
+        errs.qty = `Cannot exceed Pending Quantity (${gl.pending_qty} ${gl.unit}).`;
+      }
+      if (!Number.isFinite(gl.rate) || gl.rate < 0) {
+        errs.rate = "Purchase Rate cannot be negative.";
+      }
+      return errs;
+    });
+    const hasLineError = lineErrors.some((err) => Object.keys(err).length > 0);
+    const hasPositiveQty = grnLines.some((gl) => gl.qty > 0);
+    const nextErrors: { general?: string; lines?: Array<{ qty?: string; rate?: string }> } = {};
+    if (!hasPositiveQty) {
+      nextErrors.general = "Enter a Received Quantity greater than 0 for at least one material before posting GRN.";
+    }
+    if (hasLineError) nextErrors.lines = lineErrors;
+    setGrnErrors(nextErrors);
+    if (nextErrors.general || hasLineError) return;
+
     try {
       const res = await apiFetch<{ purchase: Purchase; purchase_order: PurchaseOrder }>(
         `/purchase-orders/${receivingPo.id}/receive`,
@@ -413,6 +480,7 @@ const [editItemForm, setEditItemForm] = useState({
         }
       );
       setReceivingPo(null);
+      setGrnErrors({});
       setMsg({
         type: "ok",
         text: `GRN received (${res.purchase.purchase_number}) for ${res.purchase_order.po_number}. Stock & batches updated.`,
@@ -551,9 +619,17 @@ const handleDeactivateInventoryItem = async (item: InventoryItem) => {
     }
   };
 
-  const openBomEditor = (productId?: number) => {
-    const pid = productId || products[0]?.id || 0;
+  const getBomUnitOptions = (baseUnit?: string) => {
+    const unit = (baseUnit || "").toLowerCase();
+    if (unit === "kg") return ["kg", "g"];
+    if (unit === "litre") return ["litre", "ml"];
+    if (unit === "piece") return ["piece"];
+    return unit ? [unit] : ["kg", "litre", "piece"];
+  };
+
+  const loadBomForProduct = (pid: number) => {
     setBomProductId(pid);
+    setBomErrors({});
     const existing = boms.find((b) => b.product_id === pid && b.is_active);
     if (existing) {
       setBomBatchName(existing.batch_name);
@@ -572,12 +648,65 @@ const handleDeactivateInventoryItem = async (item: InventoryItem) => {
       setBomExpectedQty(200);
       setBomItems(rm ? [{ item_id: rm.id, qty_per_batch: 10, unit: rm.base_unit, role: "RAW_MATERIAL" }] : []);
     }
+  };
+
+  const openBomEditor = (productId?: number) => {
+    const pid = productId || products[0]?.id || 0;
+    loadBomForProduct(pid);
     setShowBomModal(true);
+  };
+
+  const addBomMaterialRow = (preferredRole?: "RAW_MATERIAL" | "PACKAGING") => {
+    const usedIds = new Set(bomItems.map((bi) => bi.item_id));
+    const candidates = items.filter((i) => i.item_type !== "FINISHED_GOOD");
+    const roleMatches = preferredRole ? candidates.filter((i) => i.item_type === preferredRole) : candidates;
+    const chosen =
+      roleMatches.find((i) => !usedIds.has(i.id)) ||
+      candidates.find((i) => !usedIds.has(i.id)) ||
+      roleMatches[0] ||
+      candidates[0];
+    if (!chosen) return;
+    setBomItems([
+      ...bomItems,
+      {
+        item_id: chosen.id,
+        qty_per_batch: 1,
+        unit: chosen.base_unit,
+        role: chosen.item_type === "PACKAGING" ? "PACKAGING" : "RAW_MATERIAL",
+      },
+    ]);
   };
 
   const handleSaveBom = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
+
+    // Validation (including duplicate check matching backend rules)
+    const idCounts = new Map<number, number>();
+    bomItems.forEach((bi) => {
+      if (bi.item_id > 0) idCounts.set(bi.item_id, (idCounts.get(bi.item_id) || 0) + 1);
+    });
+    const lineErrors = bomItems.map((bi) => {
+      const errs: { item?: string; qty?: string } = {};
+      if (!bi.item_id || bi.item_id <= 0) errs.item = "Please select an ingredient or packaging material.";
+      else if ((idCounts.get(bi.item_id) || 0) > 1) errs.item = "This material appears more than once in the recipe.";
+      if (!Number.isFinite(bi.qty_per_batch) || bi.qty_per_batch <= 0) errs.qty = "Required Quantity must be greater than 0.";
+      return errs;
+    });
+    const hasLineError = lineErrors.some((err) => Object.keys(err).length > 0);
+    const newErrors: { product?: string; batch?: string; yield?: string; lines?: Array<{ item?: string; qty?: string }> } = {};
+    if (!bomProductId || bomProductId <= 0) newErrors.product = "Please select a Product Name.";
+    if (!bomBatchName.trim()) newErrors.batch = "Please enter a Recipe / Batch Name.";
+    if (!Number.isFinite(bomExpectedQty) || bomExpectedQty < 1) newErrors.yield = "Expected Finished Packets must be at least 1.";
+    if (bomItems.length === 0) {
+      newErrors.product = newErrors.product
+        ? `${newErrors.product} Add at least one ingredient or packaging material.`
+        : "Add at least one ingredient or packaging material.";
+    }
+    if (hasLineError) newErrors.lines = lineErrors;
+    setBomErrors(newErrors);
+    if (newErrors.product || newErrors.batch || newErrors.yield || hasLineError) return;
+
     try {
       const res = await apiFetch<{ bom: BOM }>("/boms", {
         method: "POST",
@@ -975,32 +1104,42 @@ const handleDeactivateInventoryItem = async (item: InventoryItem) => {
       {/* SUBTAB: INVENTORY, BATCHES & LEDGER */}
       {subTab === "inventory" && (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  placeholder="Search SKU or item..."
-                  value={invSearch}
-                  onChange={(e) => setInvSearch(e.target.value)}
-                  className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
-                />
+          <div className="flex flex-wrap items-end justify-between gap-3 bg-white p-3.5 rounded-xl border border-slate-200">
+            <div className="flex flex-wrap items-end gap-2.5">
+              <div>
+                <label htmlFor="inv-search-input" className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Search SKU or Item Name
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="inv-search-input"
+                    placeholder="Search SKU or item..."
+                    value={invSearch}
+                    onChange={(e) => setInvSearch(e.target.value)}
+                    className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
+                  />
+                </div>
               </div>
-              {["ALL", "RAW_MATERIAL", "PACKAGING", "FINISHED_GOOD"].map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setInvTypeFilter(cat)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
-                    invTypeFilter === cat ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {cat.replace("_", " ")}
-                </button>
-              ))}
+              <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+                <span className="text-[11px] font-bold text-slate-500 mr-1">Category:</span>
+                {["ALL", "RAW_MATERIAL", "PACKAGING", "FINISHED_GOOD"].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setInvTypeFilter(cat)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${
+                      invTypeFilter === cat ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {cat.replace("_", " ")}
+                  </button>
+                ))}
+              </div>
             </div>
             <button
               onClick={() => setShowNewItemModal(true)}
-              className="px-3 py-1.5 rounded-lg bg-orange-600 text-white text-xs font-semibold flex items-center gap-1"
+              className="px-3 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold flex items-center gap-1"
             >
               <PackagePlus className="w-3.5 h-3.5" /> Add Raw / Packaging Item
             </button>
@@ -1187,41 +1326,88 @@ const handleDeactivateInventoryItem = async (item: InventoryItem) => {
             </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {boms.filter((b) => b.is_active).map((b) => (
-              <MotionCard key={b.id} className="p-5">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="font-bold text-slate-900">{b.product_name}</h3>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-orange-50 text-orange-700 font-semibold">
-                      1 Batch = {b.expected_output_qty} {b.expected_unit}s
-                    </span>
-                    <button
-                      onClick={() => openBomEditor(b.product_id)}
-                      className="text-xs font-semibold text-indigo-600 hover:underline"
-                    >
-                      Edit
-                    </button>
-                  </div>
-                </div>
-                <p className="text-xs text-slate-500 mb-3">
-                  {b.batch_name} ({b.version}) • Std Material Cost:{" "}
-                  <strong className="font-mono text-slate-800">{formatINR(b.standard_batch_cost)}</strong> (
-                  {formatINR(b.standard_cost_per_packet)}/pkt)
-                </p>
-                <div className="divide-y divide-slate-100 text-xs">
-                  {b.items.map((bi) => (
-                    <div key={bi.id} className="py-2 flex justify-between">
-                      <span className="font-medium text-slate-800">
-                        {bi.item_name} <span className="text-slate-400">({bi.role})</span>
-                      </span>
-                      <span className="font-mono font-semibold">
-                        {bi.qty_per_batch} {bi.unit} ({formatINR(bi.line_standard_cost)})
-                      </span>
+            {boms.filter((b) => b.is_active).map((b) => {
+              const versionCount = boms.filter((x) => x.product_id === b.product_id).length;
+              const ingredients = b.items.filter((bi) => bi.role !== "PACKAGING");
+              const packaging = b.items.filter((bi) => bi.role === "PACKAGING");
+              return (
+                <MotionCard key={b.id} className="p-5">
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Product Name</span>
+                      <h3 className="font-bold text-slate-900 text-base">{b.product_name}</h3>
                     </div>
-                  ))}
-                </div>
-              </MotionCard>
-            ))}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-orange-50 text-orange-700 border border-orange-200 font-semibold">
+                        1 Batch = {b.expected_output_qty} {b.expected_unit}s
+                      </span>
+                      <button
+                        onClick={() => openBomEditor(b.product_id)}
+                        className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        Edit / New Version
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mb-3 pb-3 border-b border-slate-100">
+                    <span>
+                      Recipe / Batch: <strong className="text-slate-800">{b.batch_name}</strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono text-[11px] font-semibold">
+                      {b.version} ({versionCount} {versionCount === 1 ? "version" : "versions"})
+                    </span>
+                    <span className="ml-auto font-mono">
+                      Std Cost: <strong className="text-slate-900">{formatINR(b.standard_batch_cost)}</strong>{" "}
+                      <span className="text-orange-700 font-bold">({formatINR(b.standard_cost_per_packet)}/pkt)</span>
+                    </span>
+                  </div>
+
+                  <div className="space-y-3 text-xs">
+                    {ingredients.length > 0 && (
+                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/30 p-3">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 mb-1.5">
+                          Ingredients (Raw Materials)
+                        </p>
+                        <div className="divide-y divide-emerald-100">
+                          {ingredients.map((bi) => (
+                            <div key={bi.id} className="py-1.5 flex items-center justify-between gap-2">
+                              <span className="font-medium text-slate-800 flex items-center gap-1.5">
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                {bi.item_name}
+                              </span>
+                              <span className="font-mono font-semibold text-slate-900">
+                                {bi.qty_per_batch} {bi.unit} <span className="text-slate-500">({formatINR(bi.line_standard_cost)})</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {packaging.length > 0 && (
+                      <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-800 mb-1.5">
+                          Packaging Materials
+                        </p>
+                        <div className="divide-y divide-indigo-100">
+                          {packaging.map((bi) => (
+                            <div key={bi.id} className="py-1.5 flex items-center justify-between gap-2">
+                              <span className="font-medium text-slate-800 flex items-center gap-1.5">
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                                {bi.item_name}
+                              </span>
+                              <span className="font-mono font-semibold text-slate-900">
+                                {bi.qty_per_batch} {bi.unit} <span className="text-slate-500">({formatINR(bi.line_standard_cost)})</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </MotionCard>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1609,197 +1795,601 @@ const handleDeactivateInventoryItem = async (item: InventoryItem) => {
       </Modal>
 
       {/* MODAL: CREATE PURCHASE ORDER */}
-      <Modal open={showPoModal} onClose={() => setShowPoModal(false)} title="Create Purchase Order (PO)">
-        <form onSubmit={handleCreatePo} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Supplier</label>
-              <select
-                value={poSupplierId}
-                onChange={(e) => setPoSupplierId(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl border text-sm"
-              >
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Expected Delivery Date</label>
-              <input
-                type="date"
-                value={poExpectedDate}
-                onChange={(e) => setPoExpectedDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border text-sm"
-              />
-            </div>
-          </div>
+      <Modal
+        open={showPoModal}
+        onClose={() => setShowPoModal(false)}
+        title="Create Purchase Order (PO)"
+        subtitle="Select supplier, expected delivery date, and materials to issue a purchase order."
+        maxWidth="max-w-5xl"
+      >
+        {(() => {
+          const activeSuppliers = suppliers.filter((s) => s.is_active !== false);
+          const selectedSupplier = suppliers.find((s) => s.id === poSupplierId);
+          const rawMaterials = items.filter((i) => i.item_type === "RAW_MATERIAL");
+          const packagingMaterials = items.filter((i) => i.item_type === "PACKAGING");
+          const poTaxableSubtotal = poLines.reduce((acc, pl) => acc + (Number(pl.qty) || 0) * (Number(pl.rate) || 0), 0);
+          const poEstimatedGst = poLines.reduce(
+            (acc, pl) => acc + (Number(pl.qty) || 0) * (Number(pl.rate) || 0) * ((Number(pl.gst_rate) || 0) / 100),
+            0
+          );
+          const poGrandTotal = poTaxableSubtotal + poEstimatedGst;
 
-          <div className="space-y-2">
-            <div className="flex justify-between items-center">
-              <span className="text-xs font-bold uppercase text-slate-500">Order Lines</span>
-              <button
-                type="button"
-                onClick={() => {
-                  const rm = items.find((i) => i.item_type !== "FINISHED_GOOD");
-                  if (rm) setPoLines([...poLines, { item_id: rm.id, qty: 10, unit: rm.base_unit, rate: rm.weighted_avg_rate || 0, gst_rate: rm.gst_rate }]);
-                }}
-                className="text-xs font-semibold text-indigo-600"
-              >
-                + Add Item
-              </button>
-            </div>
-            {poLines.map((pl, idx) => (
-              <div key={idx} className="grid grid-cols-12 gap-2 items-center p-2 rounded-xl bg-slate-50 border">
-                <select
-                  value={pl.item_id}
-                  onChange={(e) => {
-                    const id = Number(e.target.value);
-                    const it = items.find((x) => x.id === id);
-                    const copy = [...poLines];
-                    copy[idx].item_id = id;
-                    if (it) {
-                      copy[idx].unit = it.base_unit;
-                      copy[idx].rate = it.last_purchase_rate || it.weighted_avg_rate || 0;
-                      copy[idx].gst_rate = it.gst_rate;
-                    }
-                    setPoLines(copy);
-                  }}
-                  className="col-span-5 px-2 py-1.5 rounded-lg border text-xs bg-white"
-                >
-                  {items.filter((i) => i.item_type !== "FINISHED_GOOD").map((i) => (
-                    <option key={i.id} value={i.id}>{i.name} ({i.base_unit})</option>
-                  ))}
-                </select>
+          return (
+            <form onSubmit={handleCreatePo} className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200">
+                <span>
+                  Fields marked with <span className="text-rose-600 font-bold">*</span> are required.
+                </span>
+                <span>All line amounts recalculate automatically in INR (₹).</span>
+              </div>
+
+              {/* Supplier & Expected Delivery Date */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="po-supplier-select" className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Supplier <span className="text-rose-600">* Required</span>
+                  </label>
+                  <select
+                    id="po-supplier-select"
+                    value={poSupplierId || ""}
+                    onChange={(e) => {
+                      setPoSupplierId(Number(e.target.value));
+                      if (poErrors.supplier) setPoErrors((prev) => ({ ...prev, supplier: undefined }));
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none"
+                  >
+                    <option value="" disabled>
+                      — Select a supplier —
+                    </option>
+                    {activeSuppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                        {s.city ? ` — ${s.city}` : ""} ({s.state_name})
+                      </option>
+                    ))}
+                  </select>
+                  {selectedSupplier && (
+                    <p className="mt-1.5 text-[11px] text-slate-500 font-mono">
+                      State: {selectedSupplier.state_name} ({selectedSupplier.state_code}) | GSTIN:{" "}
+                      {selectedSupplier.gstin || "Unregistered"}
+                    </p>
+                  )}
+                  {poErrors.supplier && <p className="mt-1 text-xs font-medium text-rose-600">{poErrors.supplier}</p>}
+                </div>
+
+                <div>
+                  <label htmlFor="po-expected-date" className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Expected Delivery Date <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    id="po-expected-date"
+                    type="date"
+                    value={poExpectedDate}
+                    onChange={(e) => {
+                      setPoExpectedDate(e.target.value);
+                      if (poErrors.expectedDate) setPoErrors((prev) => ({ ...prev, expectedDate: undefined }));
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none"
+                  />
+                  <p className="mt-1.5 text-[11px] text-slate-400">Target date for supplier delivery at factory gate.</p>
+                  {poErrors.expectedDate && <p className="mt-1 text-xs font-medium text-rose-600">{poErrors.expectedDate}</p>}
+                </div>
+              </div>
+
+              {/* Order Lines */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-600">Purchase Order Items</span>
+                    <span className="ml-2 text-xs text-slate-400">({poLines.length} item{poLines.length === 1 ? "" : "s"})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const usedIds = new Set(poLines.map((l) => l.item_id));
+                      const pool = items.filter((i) => i.item_type !== "FINISHED_GOOD");
+                      const rm = pool.find((i) => !usedIds.has(i.id)) || pool[0];
+                      if (rm) {
+                        setPoLines([
+                          ...poLines,
+                          {
+                            item_id: rm.id,
+                            qty: 10,
+                            unit: rm.base_unit,
+                            rate: rm.last_purchase_rate || rm.weighted_avg_rate || 0,
+                            gst_rate: rm.gst_rate,
+                          },
+                        ]);
+                      }
+                    }}
+                    disabled={items.every((i) => i.item_type === "FINISHED_GOOD")}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-700 inline-flex items-center gap-1.5 hover:bg-indigo-100 disabled:opacity-50 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Item
+                  </button>
+                </div>
+
+                {poLines.length === 0 && (
+                  <div className="px-4 py-5 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center">
+                    <p className="text-xs text-slate-500">No items added yet. Click &ldquo;Add Item&rdquo; to add purchase order lines.</p>
+                  </div>
+                )}
+
+                {poLines.map((pl, idx) => {
+                  const it = items.find((x) => x.id === pl.item_id);
+                  const unitLabel = pl.unit || it?.base_unit || "unit";
+                  const lineTotal = (Number(pl.qty) || 0) * (Number(pl.rate) || 0);
+                  const lineErr = poErrors.lines?.[idx] || {};
+
+                  return (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start p-3.5 rounded-xl bg-slate-50/70 border border-slate-200"
+                    >
+                      <div className="md:col-span-4">
+                        <label htmlFor={`po-item-${idx}`} className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Material / Item <span className="text-rose-600">*</span>
+                        </label>
+                        <select
+                          id={`po-item-${idx}`}
+                          value={String(pl.item_id || "")}
+                          onChange={(e) => {
+                            const id = Number(e.target.value);
+                            const copy = [...poLines];
+                            copy[idx].item_id = id;
+                            const found = items.find((x) => x.id === id);
+                            if (found) {
+                              copy[idx].unit = found.base_unit;
+                              copy[idx].rate = found.last_purchase_rate || found.weighted_avg_rate || 0;
+                              copy[idx].gst_rate = found.gst_rate;
+                            }
+                            setPoLines(copy);
+                            if (poErrors.lines?.[idx]?.item) {
+                              setPoErrors((prev) => ({
+                                ...prev,
+                                lines: prev.lines?.map((le, i) => (i === idx ? { ...le, item: undefined } : le)),
+                              }));
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white focus:border-indigo-500 outline-none"
+                        >
+                          <option value="" disabled>
+                            — Select material / item —
+                          </option>
+                          {rawMaterials.length > 0 && (
+                            <optgroup label="Raw Materials">
+                              {rawMaterials.map((i) => (
+                                <option key={i.id} value={i.id}>
+                                  {i.name} ({i.base_unit})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {packagingMaterials.length > 0 && (
+                            <optgroup label="Packaging Materials">
+                              {packagingMaterials.map((i) => (
+                                <option key={i.id} value={i.id}>
+                                  {i.name} ({i.base_unit})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                        {it && (
+                          <p className="mt-1.5 text-[11px] text-slate-500">
+                            Unit: <strong className="text-slate-700">{it.base_unit}</strong> • Stock:{" "}
+                            <span className="font-mono">
+                              {it.current_qty} {it.base_unit}
+                            </span>{" "}
+                            • GST: {it.gst_rate}%
+                          </p>
+                        )}
+                        {lineErr.item && <p className="mt-1 text-xs font-medium text-rose-600">{lineErr.item}</p>}
+                      </div>
+
+                      <div className="md:col-span-3">
+                        <label htmlFor={`po-qty-${idx}`} className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Order Quantity ({unitLabel}) <span className="text-rose-600">*</span>
+                        </label>
+                        <div className="flex items-stretch">
+                          <input
+                            id={`po-qty-${idx}`}
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={pl.qty}
+                            onChange={(e) => {
+                              const copy = [...poLines];
+                              copy[idx].qty = Number(e.target.value);
+                              setPoLines(copy);
+                              if (poErrors.lines?.[idx]?.qty) {
+                                setPoErrors((prev) => ({
+                                  ...prev,
+                                  lines: prev.lines?.map((le, i) => (i === idx ? { ...le, qty: undefined } : le)),
+                                }));
+                              }
+                            }}
+                            className="w-full px-3 py-2 rounded-l-lg border border-r-0 border-slate-300 text-xs font-mono bg-white focus:border-indigo-500 outline-none"
+                          />
+                          <span className="inline-flex items-center px-2.5 rounded-r-lg border border-slate-300 bg-slate-100 text-[11px] font-mono font-semibold text-slate-700">
+                            {unitLabel}
+                          </span>
+                        </div>
+                        {lineErr.qty && <p className="mt-1 text-xs font-medium text-rose-600">{lineErr.qty}</p>}
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <label htmlFor={`po-rate-${idx}`} className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Purchase Price per Unit (₹) <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          id={`po-rate-${idx}`}
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={pl.rate}
+                          onChange={(e) => {
+                            const copy = [...poLines];
+                            copy[idx].rate = Number(e.target.value);
+                            setPoLines(copy);
+                            if (poErrors.lines?.[idx]?.rate) {
+                              setPoErrors((prev) => ({
+                                ...prev,
+                                lines: prev.lines?.map((le, i) => (i === idx ? { ...le, rate: undefined } : le)),
+                              }));
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white focus:border-indigo-500 outline-none"
+                        />
+                        <p className="mt-1 text-[10px] text-slate-400">per {unitLabel}</p>
+                        {lineErr.rate && <p className="mt-1 text-xs font-medium text-rose-600">{lineErr.rate}</p>}
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <span className="block text-xs font-bold text-slate-700 mb-1.5">Total Purchase Amount (₹)</span>
+                        <div className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-right font-mono text-xs font-bold text-slate-900">
+                          {formatINR(lineTotal)}
+                        </div>
+                        <p className="mt-1 text-[10px] text-slate-400 text-right">Excl. {pl.gst_rate}% GST</p>
+                      </div>
+
+                      <div className="md:col-span-1 flex md:flex-col items-center md:items-end justify-between md:justify-start">
+                        <span className="text-xs font-bold text-slate-500 mb-1.5 md:block hidden">Action</span>
+                        <button
+                          type="button"
+                          onClick={() => setPoLines(poLines.filter((_, i) => i !== idx))}
+                          aria-label={`Remove item ${idx + 1}`}
+                          title="Remove item"
+                          className="px-2.5 py-2 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="md:hidden">Remove</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* PO Summary */}
+              {poLines.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 text-xs">
+                  <div>
+                    <span className="text-slate-500 block">Taxable Subtotal</span>
+                    <strong className="font-mono text-sm text-slate-900">{formatINR(poTaxableSubtotal)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Estimated GST</span>
+                    <strong className="font-mono text-sm text-slate-900">{formatINR(poEstimatedGst)}</strong>
+                  </div>
+                  <div className="sm:text-right">
+                    <span className="text-indigo-700 font-semibold block">Total Purchase Amount (₹) (Incl. GST)</span>
+                    <strong className="font-mono text-base font-extrabold text-indigo-950">{formatINR(poGrandTotal)}</strong>
+                  </div>
+                </div>
+              )}
+
+              {/* PO Notes */}
+              <div>
+                <label htmlFor="po-notes-input" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  PO Notes <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
                 <input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={pl.qty}
-                  onChange={(e) => {
-                    const copy = [...poLines];
-                    copy[idx].qty = Number(e.target.value);
-                    setPoLines(copy);
-                  }}
-                  className="col-span-3 px-2 py-1.5 rounded-lg border text-xs font-mono bg-white"
+                  id="po-notes-input"
+                  placeholder="Add delivery instructions or remarks for this purchase order"
+                  value={poNotes}
+                  onChange={(e) => setPoNotes(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-white focus:border-indigo-500 outline-none"
                 />
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={pl.rate}
-                  onChange={(e) => {
-                    const copy = [...poLines];
-                    copy[idx].rate = Number(e.target.value);
-                    setPoLines(copy);
-                  }}
-                  className="col-span-3 px-2 py-1.5 rounded-lg border text-xs font-mono bg-white"
-                />
+              </div>
+
+              {/* Actions */}
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setPoLines(poLines.filter((_, i) => i !== idx))}
-                  className="col-span-1 text-rose-500 flex justify-center"
+                  onClick={() => setShowPoModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 transition-colors shadow-sm"
+                >
+                  Issue Purchase Order
                 </button>
               </div>
-            ))}
-          </div>
-
-          <input
-            placeholder="PO Notes (optional)"
-            value={poNotes}
-            onChange={(e) => setPoNotes(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border text-xs"
-          />
-
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowPoModal(false)} className="px-4 py-2 rounded-xl border text-sm">Cancel</button>
-            <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-600 text-white text-sm font-bold">Issue Purchase Order</button>
-          </div>
-        </form>
+            </form>
+          );
+        })()}
       </Modal>
 
       {/* MODAL: RECEIVE PO / GRN */}
       <Modal
         open={Boolean(receivingPo)}
         onClose={() => setReceivingPo(null)}
-        title={`Goods Receipt (GRN) — ${receivingPo?.po_number || ""}`}
-        subtitle={`Supplier: ${receivingPo?.supplier_name} | Updates stock, batches & purchase payable`}
+        title={`Goods Receipt Note (GRN) — ${receivingPo?.po_number || ""}`}
+        subtitle={`Supplier: ${receivingPo?.supplier_name || ""} | Updates stock ledger, batch tracking & purchase payables`}
+        maxWidth="max-w-4xl"
       >
-        {receivingPo && (
-          <form onSubmit={handleReceiveGrn} className="space-y-4">
-            <input
-              placeholder="Supplier Invoice / Challan No"
-              value={grnSupInvNo}
-              onChange={(e) => setGrnSupInvNo(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border text-sm font-mono"
-            />
-            <div className="space-y-2">
-              {grnLines.map((gl, idx) => (
-                <div key={gl.po_item_id} className="p-3 rounded-xl bg-slate-50 border space-y-2">
-                  <div className="flex justify-between text-xs font-semibold">
-                    <span>{gl.item_name}</span>
-                    <span className="font-mono text-slate-500">Pending: {gl.pending_qty} {gl.unit}</span>
+        {receivingPo && (() => {
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const receivingLineCount = grnLines.filter((l) => (Number(l.qty) || 0) > 0).length;
+          const grnTaxable = grnLines.reduce((acc, l) => acc + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
+          const grnEstimatedTax = grnLines.reduce(
+            (acc, l) => acc + (Number(l.qty) || 0) * (Number(l.rate) || 0) * ((Number(l.gst_rate) || 0) / 100),
+            0
+          );
+          const grnTotalPayable = grnTaxable + grnEstimatedTax;
+          const hasPastExpiry = grnLines.some((l) => l.qty > 0 && l.expiry_date && l.expiry_date < todayIso);
+          const isPartialReceipt = grnLines.some((l) => l.qty > 0 && l.qty < l.pending_qty);
+
+          return (
+            <form onSubmit={handleReceiveGrn} className="space-y-4">
+              {/* Field Legend & PO Context */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200">
+                <div className="flex flex-wrap items-center gap-3 text-slate-600">
+                  <span>
+                    PO Date: <strong className="font-mono text-slate-800">{receivingPo.po_date}</strong>
+                  </span>
+                  {receivingPo.expected_date && (
+                    <span>
+                      Expected: <strong className="font-mono text-slate-800">{receivingPo.expected_date}</strong>
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 font-semibold border border-rose-200">* Required</span>
+                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold border border-slate-200">Optional</span>
+                  <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold border border-sky-200">Editable</span>
+                  <span className="px-2 py-0.5 rounded bg-slate-200/70 text-slate-700 font-semibold">Read-only</span>
+                </div>
+              </div>
+
+              {grnErrors.general && (
+                <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                  {grnErrors.general}
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="grn-supplier-invoice" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Supplier Invoice / Challan Number{" "}
+                  <span className="text-slate-400 font-normal">(Optional • Editable)</span>
+                </label>
+                <input
+                  id="grn-supplier-invoice"
+                  placeholder="Supplier Invoice / Challan No"
+                  value={grnSupInvNo}
+                  onChange={(e) => setGrnSupInvNo(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Reference number from the supplier&apos;s delivery challan or tax invoice (prevents duplicate invoice entry).
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600">Pending Materials to Receive</span>
+                  <span className="text-xs text-slate-500">{grnLines.length} pending line(s)</span>
+                </div>
+
+                {grnLines.map((gl, idx) => {
+                  const lineErr = grnErrors.lines?.[idx] || {};
+                  const lineTaxable = (Number(gl.qty) || 0) * (Number(gl.rate) || 0);
+                  return (
+                    <div key={gl.po_item_id} className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-3">
+                      {/* Read-only Material & Pending Quantity Row */}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pb-2.5 border-b border-slate-200">
+                        <div className="sm:col-span-6">
+                          <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                            Material Name <span className="ml-1 font-normal lowercase text-slate-400">(read-only)</span>
+                          </span>
+                          <p className="mt-0.5 text-sm font-bold text-slate-900">
+                            {gl.item_name}{" "}
+                            <span className="text-xs font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700">
+                              {gl.unit}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="sm:col-span-3">
+                          <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                            Pending Quantity <span className="ml-1 font-normal lowercase text-slate-400">(read-only)</span>
+                          </span>
+                          <p className="mt-0.5 text-sm font-mono font-bold text-slate-800">
+                            {gl.pending_qty} {gl.unit}
+                          </p>
+                        </div>
+                        <div className="sm:col-span-3 sm:text-right">
+                          <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                            Line Amount (Excl. GST)
+                          </span>
+                          <p className="mt-0.5 text-sm font-mono font-bold text-emerald-700">
+                            {formatINR(lineTaxable)}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Editable Receipt Inputs */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <label htmlFor={`grn-qty-${idx}`} className="block text-xs font-bold text-slate-700 mb-1">
+                            Received Quantity ({gl.unit}) <span className="text-rose-600">*</span>{" "}
+                            <span className="text-[10px] font-normal text-sky-700">(Editable)</span>
+                          </label>
+                          <div className="flex items-stretch">
+                            <input
+                              id={`grn-qty-${idx}`}
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max={gl.pending_qty}
+                              value={gl.qty}
+                              onChange={(e) => {
+                                const copy = [...grnLines];
+                                copy[idx].qty = Number(e.target.value);
+                                setGrnLines(copy);
+                                setGrnErrors((prev) => ({
+                                  ...prev,
+                                  general: undefined,
+                                  lines: prev.lines?.map((le, i) => (i === idx ? { ...le, qty: undefined } : le)),
+                                }));
+                              }}
+                              placeholder="Recv Qty"
+                              className="w-full px-2.5 py-2 rounded-l-lg border border-r-0 border-slate-300 text-xs font-mono bg-white focus:border-emerald-500 outline-none"
+                            />
+                            <span className="inline-flex items-center px-2 rounded-r-lg border border-slate-300 bg-slate-100 text-[11px] font-mono font-semibold text-slate-700">
+                              {gl.unit}
+                            </span>
+                          </div>
+                          {lineErr.qty && <p className="mt-1 text-xs font-medium text-rose-600">{lineErr.qty}</p>}
+                        </div>
+
+                        <div>
+                          <label htmlFor={`grn-rate-${idx}`} className="block text-xs font-bold text-slate-700 mb-1">
+                            Purchase Rate (₹ / {gl.unit}) <span className="text-rose-600">*</span>{" "}
+                            <span className="text-[10px] font-normal text-sky-700">(Editable)</span>
+                          </label>
+                          <input
+                            id={`grn-rate-${idx}`}
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={gl.rate}
+                            onChange={(e) => {
+                              const copy = [...grnLines];
+                              copy[idx].rate = Number(e.target.value);
+                              setGrnLines(copy);
+                              setGrnErrors((prev) => ({
+                                ...prev,
+                                lines: prev.lines?.map((le, i) => (i === idx ? { ...le, rate: undefined } : le)),
+                              }));
+                            }}
+                            placeholder="Rate"
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white focus:border-emerald-500 outline-none"
+                          />
+                          {lineErr.rate && <p className="mt-1 text-xs font-medium text-rose-600">{lineErr.rate}</p>}
+                        </div>
+
+                        <div>
+                          <label htmlFor={`grn-batch-${idx}`} className="block text-xs font-bold text-slate-700 mb-1">
+                            Batch Number <span className="text-[10px] font-normal text-slate-400">(Optional • Editable)</span>
+                          </label>
+                          <input
+                            id={`grn-batch-${idx}`}
+                            placeholder="Batch #"
+                            value={gl.batch_number}
+                            onChange={(e) => {
+                              const copy = [...grnLines];
+                              copy[idx].batch_number = e.target.value;
+                              setGrnLines(copy);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white focus:border-emerald-500 outline-none"
+                          />
+                          <p className="mt-1 text-[10px] text-slate-400">Auto-generated if left blank</p>
+                        </div>
+
+                        <div>
+                          <label htmlFor={`grn-expiry-${idx}`} className="block text-xs font-bold text-slate-700 mb-1">
+                            Expiry Date <span className="text-[10px] font-normal text-slate-400">(Optional • Editable)</span>
+                          </label>
+                          <input
+                            id={`grn-expiry-${idx}`}
+                            type="date"
+                            value={gl.expiry_date}
+                            onChange={(e) => {
+                              const copy = [...grnLines];
+                              copy[idx].expiry_date = e.target.value;
+                              setGrnLines(copy);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs bg-white focus:border-emerald-500 outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {(hasPastExpiry || isPartialReceipt) && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                  {isPartialReceipt && (
+                    <p>
+                      <strong>Partial Receipt Notice:</strong> Received quantity is less than Pending Quantity for one or more lines. The PO status will remain <strong>PARTIAL</strong> until the balance is received.
+                    </p>
+                  )}
+                  {hasPastExpiry && (
+                    <p>
+                      <strong>Shelf-Life Warning:</strong> One or more entered expiry dates are earlier than today ({todayIso}). Verify before posting.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* GRN Confirmation & Payable Summary */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <span className="text-slate-500 block">Receiving Lines</span>
+                    <strong className="font-mono text-sm text-slate-900">{receivingLineCount} of {grnLines.length}</strong>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      max={gl.pending_qty}
-                      value={gl.qty}
-                      onChange={(e) => {
-                        const copy = [...grnLines];
-                        copy[idx].qty = Number(e.target.value);
-                        setGrnLines(copy);
-                      }}
-                      placeholder="Recv Qty"
-                      className="px-2 py-1.5 rounded-lg border text-xs font-mono bg-white"
-                    />
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={gl.rate}
-                      onChange={(e) => {
-                        const copy = [...grnLines];
-                        copy[idx].rate = Number(e.target.value);
-                        setGrnLines(copy);
-                      }}
-                      placeholder="Rate"
-                      className="px-2 py-1.5 rounded-lg border text-xs font-mono bg-white"
-                    />
-                    <input
-                      placeholder="Batch #"
-                      value={gl.batch_number}
-                      onChange={(e) => {
-                        const copy = [...grnLines];
-                        copy[idx].batch_number = e.target.value;
-                        setGrnLines(copy);
-                      }}
-                      className="px-2 py-1.5 rounded-lg border text-xs font-mono bg-white"
-                    />
-                    <input
-                      type="date"
-                      value={gl.expiry_date}
-                      onChange={(e) => {
-                        const copy = [...grnLines];
-                        copy[idx].expiry_date = e.target.value;
-                        setGrnLines(copy);
-                      }}
-                      className="px-2 py-1.5 rounded-lg border text-xs bg-white"
-                    />
+                  <div>
+                    <span className="text-slate-500 block">Taxable Value</span>
+                    <strong className="font-mono text-sm text-slate-900">{formatINR(grnTaxable)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Estimated GST</span>
+                    <strong className="font-mono text-sm text-slate-900">{formatINR(grnEstimatedTax)}</strong>
+                  </div>
+                  <div className="sm:text-right">
+                    <span className="text-emerald-800 font-semibold block">Estimated Purchase Payable</span>
+                    <strong className="font-mono text-base font-extrabold text-emerald-950">{formatINR(grnTotalPayable)}</strong>
                   </div>
                 </div>
-              ))}
-            </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setReceivingPo(null)} className="px-4 py-2 rounded-xl border text-sm">Cancel</button>
-              <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold">Post GRN &amp; Credit Stock</button>
-            </div>
-          </form>
-        )}
+                <p className="text-[11px] text-emerald-800 border-t border-emerald-200/80 pt-2">
+                  Confirming this GRN immediately credits stock balances, creates FEFO batch records, updates weighted average cost, and posts a supplier payable.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setReceivingPo(null)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors shadow-sm"
+                >
+                  Post GRN &amp; Credit Stock
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </Modal>
 
       {/* MODAL: NEW INVENTORY ITEM */}
@@ -1967,13 +2557,19 @@ const handleDeactivateInventoryItem = async (item: InventoryItem) => {
               />
             </div>
           </div>
-          <input
-            required
-            placeholder="Reason for adjustment (audit trail)"
-            value={adjReason}
-            onChange={(e) => setAdjReason(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border text-sm"
-          />
+          <div>
+            <label htmlFor="adj-reason-input" className="block text-xs font-bold text-slate-600 mb-1">
+              Reason for Adjustment <span className="text-rose-500">*</span>
+            </label>
+            <input
+              id="adj-reason-input"
+              required
+              placeholder="Reason for adjustment (audit trail)"
+              value={adjReason}
+              onChange={(e) => setAdjReason(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border text-sm"
+            />
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAdjustItem(null)} className="px-4 py-2 rounded-xl border text-sm">Cancel</button>
             <button type="submit" className="px-5 py-2 rounded-xl bg-slate-900 text-white text-sm font-bold">Post Adjustment</button>
@@ -1982,99 +2578,354 @@ const handleDeactivateInventoryItem = async (item: InventoryItem) => {
       </Modal>
 
       {/* MODAL: BOM EDITOR */}
-      <Modal open={showBomModal} onClose={() => setShowBomModal(false)} title="Create / Update Bill of Materials (BOM)">
-        <form onSubmit={handleSaveBom} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Product</label>
-              <select value={bomProductId} onChange={(e) => setBomProductId(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border text-sm">
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Batch Name</label>
-              <input value={bomBatchName} onChange={(e) => setBomBatchName(e.target.value)} className="w-full px-3 py-2 rounded-xl border text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Expected Yield (Pkts)</label>
-              <input type="number" min="1" value={bomExpectedQty} onChange={(e) => setBomExpectedQty(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border text-sm font-mono" />
-            </div>
-          </div>
+      <Modal
+        open={showBomModal}
+        onClose={() => setShowBomModal(false)}
+        title="Create / Update Bill of Materials (BOM)"
+        subtitle="Define ingredients, packaging materials, expected yield, and standard recipe costing."
+        maxWidth="max-w-5xl"
+      >
+        {(() => {
+          const activeBomForProduct = boms.find((b) => b.product_id === bomProductId && b.is_active);
+          const productBomCount = boms.filter((b) => b.product_id === bomProductId).length;
+          const nextVersion = `v${productBomCount + 1}.0`;
+          const rawMaterials = items.filter((i) => i.item_type === "RAW_MATERIAL");
+          const packagingMaterials = items.filter((i) => i.item_type === "PACKAGING");
 
-          <div className="space-y-2">
-            <div className="flex justify-between items-center">
-              <span className="text-xs font-bold uppercase text-slate-500">Recipe Ingredients &amp; Packaging</span>
-              <button
-                type="button"
-                onClick={() => {
-                  const rm = items.find((i) => i.item_type !== "FINISHED_GOOD");
-                  if (rm) setBomItems([...bomItems, { item_id: rm.id, qty_per_batch: 1, unit: rm.base_unit, role: rm.item_type === "PACKAGING" ? "PACKAGING" : "RAW_MATERIAL" }]);
-                }}
-                className="text-xs font-semibold text-orange-600"
-              >
-                + Add Ingredient
-              </button>
-            </div>
-            {bomItems.map((bi, idx) => (
-              <div key={idx} className="grid grid-cols-12 gap-2 items-center p-2 rounded-xl bg-slate-50 border">
-                <select
-                  value={bi.item_id}
-                  onChange={(e) => {
-                    const id = Number(e.target.value);
-                    const it = items.find((x) => x.id === id);
-                    const copy = [...bomItems];
-                    copy[idx].item_id = id;
-                    if (it) {
-                      copy[idx].unit = it.base_unit;
-                      copy[idx].role = it.item_type === "PACKAGING" ? "PACKAGING" : "RAW_MATERIAL";
-                    }
-                    setBomItems(copy);
-                  }}
-                  className="col-span-5 px-2 py-1.5 rounded-lg border text-xs bg-white"
-                >
-                  {items.filter((i) => i.item_type !== "FINISHED_GOOD").map((i) => (
-                    <option key={i.id} value={i.id}>{i.name} ({i.base_unit})</option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  value={bi.qty_per_batch}
-                  onChange={(e) => {
-                    const copy = [...bomItems];
-                    copy[idx].qty_per_batch = Number(e.target.value);
-                    setBomItems(copy);
-                  }}
-                  className="col-span-3 px-2 py-1.5 rounded-lg border text-xs font-mono bg-white"
-                />
-                <input
-                  value={bi.unit}
-                  onChange={(e) => {
-                    const copy = [...bomItems];
-                    copy[idx].unit = e.target.value;
-                    setBomItems(copy);
-                  }}
-                  className="col-span-3 px-2 py-1.5 rounded-lg border text-xs font-mono bg-white"
-                />
+          const unitFactorToBase = (fromUnit: string, baseUnit: string) => {
+            const src = (fromUnit || "").toLowerCase();
+            const dst = (baseUnit || "").toLowerCase();
+            if (src === dst) return 1;
+            if (src === "g" && dst === "kg") return 0.001;
+            if (src === "ml" && dst === "litre") return 0.001;
+            if (src === "kg" && dst === "g") return 1000;
+            if (src === "litre" && dst === "ml") return 1000;
+            return 1;
+          };
+
+          const bomLineCost = (bi: { item_id: number; qty_per_batch: number; unit: string }) => {
+            const it = items.find((x) => x.id === bi.item_id);
+            if (!it) return 0;
+            const qtyInBase = (Number(bi.qty_per_batch) || 0) * unitFactorToBase(bi.unit, it.base_unit);
+            return qtyInBase * (it.weighted_avg_rate || 0);
+          };
+
+          const rawCostTotal = bomItems.filter((bi) => bi.role !== "PACKAGING").reduce((sum, bi) => sum + bomLineCost(bi), 0);
+          const pkgCostTotal = bomItems.filter((bi) => bi.role === "PACKAGING").reduce((sum, bi) => sum + bomLineCost(bi), 0);
+          const totalBatchCost = rawCostTotal + pkgCostTotal;
+          const costPerPacketEst = bomExpectedQty > 0 ? totalBatchCost / bomExpectedQty : 0;
+
+          return (
+            <form onSubmit={handleSaveBom} className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200">
+                <span className="text-slate-600">
+                  Fields marked with <span className="text-rose-600 font-bold">*</span> are required.
+                </span>
+                <span className="font-mono font-semibold text-orange-800 bg-orange-50 px-2.5 py-0.5 rounded-full border border-orange-200">
+                  {activeBomForProduct
+                    ? `Active: ${activeBomForProduct.version} -> Saving creates ${nextVersion}`
+                    : `New Recipe -> ${nextVersion}`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="bom-product-select" className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Product Name <span className="text-rose-600">* Required</span>
+                  </label>
+                  <select
+                    id="bom-product-select"
+                    value={String(bomProductId || "")}
+                    onChange={(e) => loadBomForProduct(Number(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:border-orange-500 outline-none"
+                  >
+                    <option value="" disabled>
+                      — Select a product —
+                    </option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.pack_size_label})
+                      </option>
+                    ))}
+                  </select>
+                  {bomErrors.product && <p className="mt-1 text-xs font-medium text-rose-600">{bomErrors.product}</p>}
+                </div>
+
+                <div>
+                  <label htmlFor="bom-batch-name" className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Recipe / Batch Name <span className="text-rose-600">* Required</span>
+                  </label>
+                  <input
+                    id="bom-batch-name"
+                    value={bomBatchName}
+                    onChange={(e) => {
+                      setBomBatchName(e.target.value);
+                      if (bomErrors.batch) setBomErrors((prev) => ({ ...prev, batch: undefined }));
+                    }}
+                    placeholder="e.g. Standard Production Batch"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:border-orange-500 outline-none"
+                  />
+                  {bomErrors.batch && <p className="mt-1 text-xs font-medium text-rose-600">{bomErrors.batch}</p>}
+                </div>
+
+                <div>
+                  <label htmlFor="bom-expected-qty" className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Expected Finished Packets <span className="text-rose-600">* Required</span>
+                  </label>
+                  <div className="flex items-stretch">
+                    <input
+                      id="bom-expected-qty"
+                      type="number"
+                      min="1"
+                      value={bomExpectedQty}
+                      onChange={(e) => {
+                        setBomExpectedQty(Number(e.target.value));
+                        if (bomErrors.yield) setBomErrors((prev) => ({ ...prev, yield: undefined }));
+                      }}
+                      className="w-full px-3.5 py-2.5 rounded-l-xl border border-r-0 border-slate-300 text-sm font-mono bg-white focus:border-orange-500 outline-none"
+                    />
+                    <span className="inline-flex items-center px-3 rounded-r-xl border border-slate-300 bg-slate-100 text-xs font-mono font-semibold text-slate-700">
+                      packets
+                    </span>
+                  </div>
+                  {bomErrors.yield && <p className="mt-1 text-xs font-medium text-rose-600">{bomErrors.yield}</p>}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Ingredients and Packaging Materials
+                    </span>
+                    <span className="ml-2 text-xs text-slate-400">
+                      ({bomItems.filter((i) => i.role !== "PACKAGING").length} ingredient(s),{" "}
+                      {bomItems.filter((i) => i.role === "PACKAGING").length} packaging)
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => addBomMaterialRow("RAW_MATERIAL")}
+                      disabled={items.every((i) => i.item_type === "FINISHED_GOOD")}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5 hover:bg-emerald-100 disabled:opacity-50 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Ingredient
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addBomMaterialRow("PACKAGING")}
+                      disabled={packagingMaterials.length === 0}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-700 inline-flex items-center gap-1.5 hover:bg-indigo-100 disabled:opacity-50 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Packaging Material
+                    </button>
+                  </div>
+                </div>
+
+                {bomItems.length === 0 && (
+                  <div className="px-4 py-5 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center">
+                    <p className="text-xs text-slate-500">
+                      No ingredients or packaging materials added yet. Click &ldquo;Add Ingredient&rdquo; or &ldquo;Add Packaging Material&rdquo;.
+                    </p>
+                  </div>
+                )}
+
+                {bomItems.map((bi, idx) => {
+                  const it = items.find((x) => x.id === bi.item_id);
+                  const lineErr = bomErrors.lines?.[idx] || {};
+                  const isPackaging = bi.role === "PACKAGING";
+                  const roleLabel = isPackaging ? "Packaging Material" : "Ingredient";
+                  const badgeStyle = isPackaging
+                    ? "bg-indigo-100 text-indigo-800 border-indigo-200"
+                    : "bg-emerald-100 text-emerald-800 border-emerald-200";
+                  const rowStyle = isPackaging
+                    ? "bg-indigo-50/35 border-indigo-200"
+                    : "bg-emerald-50/35 border-emerald-200";
+                  const unitOptions = Array.from(new Set([...getBomUnitOptions(it?.base_unit), bi.unit].filter(Boolean)));
+                  const estCost = bomLineCost(bi);
+
+                  return (
+                    <div
+                      key={idx}
+                      className={`grid grid-cols-1 md:grid-cols-12 gap-3 items-start p-3.5 rounded-xl border ${rowStyle}`}
+                    >
+                      <div className="md:col-span-5">
+                        <label htmlFor={`bom-item-${idx}`} className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1.5">
+                          <span>{roleLabel}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${badgeStyle}`}>
+                            {isPackaging ? "Packaging" : "Raw Material"}
+                          </span>
+                          <span className="text-rose-600">*</span>
+                        </label>
+                        <select
+                          id={`bom-item-${idx}`}
+                          value={String(bi.item_id || "")}
+                          onChange={(e) => {
+                            const id = Number(e.target.value);
+                            const copy = [...bomItems];
+                            copy[idx].item_id = id;
+                            const found = items.find((x) => x.id === id);
+                            if (found) {
+                              copy[idx].unit = found.base_unit;
+                              copy[idx].role = found.item_type === "PACKAGING" ? "PACKAGING" : "RAW_MATERIAL";
+                            }
+                            setBomItems(copy);
+                            if (bomErrors.lines?.[idx]?.item) {
+                              setBomErrors((prev) => ({
+                                ...prev,
+                                lines: prev.lines?.map((le, i) => (i === idx ? { ...le, item: undefined } : le)),
+                              }));
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white focus:border-orange-500 outline-none"
+                        >
+                          <option value="" disabled>
+                            — Select ingredient or packaging —
+                          </option>
+                          {rawMaterials.length > 0 && (
+                            <optgroup label="Ingredients (Raw Materials)">
+                              {rawMaterials.map((i) => (
+                                <option key={i.id} value={i.id}>
+                                  {i.name} ({i.base_unit})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {packagingMaterials.length > 0 && (
+                            <optgroup label="Packaging Materials">
+                              {packagingMaterials.map((i) => (
+                                <option key={i.id} value={i.id}>
+                                  {i.name} ({i.base_unit})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                        {it && (
+                          <p className="mt-1.5 text-[11px] text-slate-500">
+                            Base Unit: <strong className="text-slate-700">{it.base_unit}</strong> • W.Avg:{" "}
+                            <span className="font-mono">{formatINR(it.weighted_avg_rate)}/{it.base_unit}</span> • Est. Cost:{" "}
+                            <strong className="font-mono text-slate-800">{formatINR(estCost)}</strong>
+                          </p>
+                        )}
+                        {lineErr.item && <p className="mt-1 text-xs font-medium text-rose-600">{lineErr.item}</p>}
+                      </div>
+
+                      <div className="md:col-span-3">
+                        <label htmlFor={`bom-qty-${idx}`} className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Required Quantity ({bi.unit || it?.base_unit || "unit"}) <span className="text-rose-600">*</span>
+                        </label>
+                        <div className="flex items-stretch">
+                          <input
+                            id={`bom-qty-${idx}`}
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            value={bi.qty_per_batch}
+                            onChange={(e) => {
+                              const copy = [...bomItems];
+                              copy[idx].qty_per_batch = Number(e.target.value);
+                              setBomItems(copy);
+                              if (bomErrors.lines?.[idx]?.qty) {
+                                setBomErrors((prev) => ({
+                                  ...prev,
+                                  lines: prev.lines?.map((le, i) => (i === idx ? { ...le, qty: undefined } : le)),
+                                }));
+                              }
+                            }}
+                            className="w-full px-3 py-2 rounded-l-lg border border-r-0 border-slate-300 text-xs font-mono bg-white focus:border-orange-500 outline-none"
+                          />
+                          <span className="inline-flex items-center px-2.5 rounded-r-lg border border-slate-300 bg-slate-100 text-[11px] font-mono font-semibold text-slate-700">
+                            {bi.unit || it?.base_unit || ""}
+                          </span>
+                        </div>
+                        {lineErr.qty && <p className="mt-1 text-xs font-medium text-rose-600">{lineErr.qty}</p>}
+                      </div>
+
+                      <div className="md:col-span-3">
+                        <label htmlFor={`bom-unit-${idx}`} className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Unit of Measure <span className="text-rose-600">*</span>
+                        </label>
+                        <select
+                          id={`bom-unit-${idx}`}
+                          value={bi.unit}
+                          onChange={(e) => {
+                            const copy = [...bomItems];
+                            copy[idx].unit = e.target.value;
+                            setBomItems(copy);
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white focus:border-orange-500 outline-none"
+                        >
+                          {unitOptions.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="mt-1 text-[10px] text-slate-500">kg, litre, or piece</p>
+                      </div>
+
+                      <div className="md:col-span-1 flex md:flex-col items-center md:items-end justify-between md:justify-start">
+                        <span className="text-xs font-bold text-slate-500 mb-1.5 md:block hidden">Action</span>
+                        <button
+                          type="button"
+                          onClick={() => setBomItems(bomItems.filter((_, i) => i !== idx))}
+                          aria-label={`Remove material ${idx + 1}`}
+                          title="Remove item"
+                          className="px-2.5 py-2 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="md:hidden">Remove</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Live Standard Costing & Yield Summary */}
+              {bomItems.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-orange-50/70 border border-orange-200 text-xs">
+                  <div>
+                    <span className="text-emerald-800 block">Ingredients Cost</span>
+                    <strong className="font-mono text-sm text-slate-900">{formatINR(rawCostTotal)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-indigo-800 block">Packaging Cost</span>
+                    <strong className="font-mono text-sm text-slate-900">{formatINR(pkgCostTotal)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-600 block">Total Std Batch Cost</span>
+                    <strong className="font-mono text-sm text-slate-900">{formatINR(totalBatchCost)}</strong>
+                  </div>
+                  <div className="sm:text-right">
+                    <span className="text-orange-800 font-semibold block">Std Material Cost / Packet</span>
+                    <strong className="font-mono text-base font-extrabold text-orange-950">
+                      {formatINR(costPerPacketEst)}
+                    </strong>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setBomItems(bomItems.filter((_, i) => i !== idx))}
-                  className="col-span-1 text-rose-500 flex justify-center"
+                  onClick={() => setShowBomModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-orange-600 text-white text-sm font-bold hover:bg-orange-700 transition-colors shadow-sm"
+                >
+                  Save New BOM Version
                 </button>
               </div>
-            ))}
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowBomModal(false)} className="px-4 py-2 rounded-xl border text-sm">Cancel</button>
-            <button type="submit" className="px-5 py-2 rounded-xl bg-orange-600 text-white text-sm font-bold">Save New BOM Version</button>
-          </div>
-        </form>
+            </form>
+          );
+        })()}
       </Modal>
     </div>
   );

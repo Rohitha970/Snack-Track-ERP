@@ -71,7 +71,7 @@ def login():
 
     token = create_access_token(
         identity=str(user.id),
-        additional_claims={"role": user.role, "auth_version": user.auth_version},
+        additional_claims={"role": user.role, "auth_version": user.auth_version, **({"demo_workspace": request.environ["snacktrack.demo_workspace"]} if request.environ.get("snacktrack.demo_workspace") else {})},
     )
     return jsonify({"access_token": token, "user": user.to_dict()})
 

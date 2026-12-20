@@ -68,6 +68,12 @@ services:
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the environment}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the environment}
       CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS in the environment}
+      DEMO_ENABLED: ${DEMO_ENABLED:-true}
+      DEMO_DATA_DIR: /var/lib/snacktrack-demo
+      DEMO_TTL_SECONDS: ${DEMO_TTL_SECONDS:-7200}
+      DEMO_MAX_WORKSPACES: ${DEMO_MAX_WORKSPACES:-50}
+    volumes:
+      - demo_workspaces:/var/lib/snacktrack-demo
     ports:
       - "127.0.0.1:15000:5000"
     restart: unless-stopped
@@ -133,3 +139,4 @@ services:
 
 volumes:
   pgdata:
+  demo_workspaces:

@@ -1,6 +1,12 @@
-import React from "react";
+import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, ArrowRight, CheckCircle2, AlertTriangle, Factory, ShoppingBag, Package } from "lucide-react";
+import { X, ArrowRight, CheckCircle2, AlertTriangle, Factory, ShoppingBag, Package, Clock, RefreshCw } from "lucide-react";
+import {
+  DEMO_EXPIRED_EVENT,
+  formatDemoHoursMinutes,
+  getDemoRemainingSeconds,
+  isDemoSession,
+} from "../api/client";
 
 export const MotionCard: React.FC<{
   children: React.ReactNode;
@@ -207,3 +213,110 @@ export const TwoLoopFlowCard: React.FC<{
     </div>
   </MotionCard>
 );
+
+export const DemoExpiryBanner: React.FC<{
+  onRestartDemo?: () => void;
+  onExitDemo?: () => void;
+  restarting?: boolean;
+  restartError?: string | null;
+}> = ({ onRestartDemo, onExitDemo, restarting = false, restartError = null }) => {
+  const demoSession = isDemoSession();
+  const [remaining, setRemaining] = useState(() => (demoSession ? getDemoRemainingSeconds() : 0));
+
+  useEffect(() => {
+    if (!demoSession) {
+      setRemaining(0);
+      return;
+    }
+    const syncRemaining = () => setRemaining(getDemoRemainingSeconds());
+    syncRemaining();
+    const id = window.setInterval(syncRemaining, 1000);
+    window.addEventListener(DEMO_EXPIRED_EVENT, syncRemaining);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener(DEMO_EXPIRED_EVENT, syncRemaining);
+    };
+  }, [demoSession]);
+
+  if (!demoSession) return null;
+
+  const { hours: h, minutes: m } = formatDemoHoursMinutes(remaining);
+  const expired = remaining <= 0;
+  const warning = !expired && remaining <= 15 * 60;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium flex flex-wrap items-center justify-between gap-3 ${
+        expired
+          ? "bg-rose-50 border-rose-300 text-rose-900"
+          : warning
+          ? "bg-amber-100 border-amber-300 text-amber-950"
+          : "bg-amber-50 border-amber-200 text-amber-900"
+      }`}
+    >
+      <div className="flex items-start sm:items-center gap-2.5">
+        {expired || warning ? (
+          <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${expired ? "text-rose-600" : "text-amber-700"}`} />
+        ) : (
+          <Clock className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0 text-amber-700" />
+        )}
+        <div>
+          {expired ? (
+            <>
+              <p className="font-bold text-rose-900">Demo workspace expired</p>
+              <p className="text-[11px] mt-0.5 text-rose-800">
+                Your 2-hour demo workspace has expired and been automatically removed. Restart the demo to start a fresh temporary workspace.
+              </p>
+            </>
+          ) : warning ? (
+            <>
+              <p className="font-bold text-amber-950">Demo expiry warning — less than 15 minutes remaining</p>
+              <p className="text-[11px] mt-0.5 text-amber-900">
+                Time remaining: <span className="font-mono font-bold">{h}h {m}m</span>. After expiry, this workspace is automatically removed.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="font-bold text-amber-950">
+                Interactive Demo Active — Remaining: <span className="font-mono">{h}h {m}m</span>
+              </p>
+              <p className="text-[11px] mt-0.5 text-amber-800">
+                Your demo workspace remains active for 2 hours from start and is automatically removed after expiry.
+              </p>
+            </>
+          )}
+          {restartError && <p className="text-[11px] mt-1 font-semibold text-rose-700">{restartError}</p>}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 ml-auto">
+        {expired && onRestartDemo && (
+          <button
+            type="button"
+            onClick={onRestartDemo}
+            disabled={restarting}
+            className="px-3.5 py-2 rounded-lg text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-60 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${restarting ? "animate-spin" : ""}`} />
+            {restarting ? "Restarting Demo…" : "Restart Demo"}
+          </button>
+        )}
+        {onExitDemo && (
+          <button
+            type="button"
+            onClick={onExitDemo}
+            className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+              expired
+                ? "border border-rose-300 bg-white text-rose-800 hover:bg-rose-100"
+                : "bg-rose-600 text-white hover:bg-rose-700"
+            }`}
+          >
+            {expired ? "Back to Sign In" : "End Demo"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

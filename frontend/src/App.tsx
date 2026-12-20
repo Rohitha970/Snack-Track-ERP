@@ -15,10 +15,11 @@ import {
   Users,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { apiFetch } from "./api/client";
+import { apiFetch, clearDemoExpiryAt, isDemoSession, setDemoExpiryAt, setDemoWorkspace } from "./api/client";
 import { useLiveSync } from "./api/useLiveSync";
 import { LoginScreen } from "./components/LoginScreen";
 import { BenchmarkTracker } from "./components/BenchmarkTracker";
+import { DemoExpiryBanner } from "./components/UI";
 import { OwnerDashboard } from "./pages/OwnerDashboard";
 import { SalesmanPortal } from "./pages/SalesmanPortal";
 import { AdminWorkspace } from "./pages/AdminWorkspace";
@@ -57,11 +58,13 @@ const ROLE_NAV: Record<UserRole, NavItem[]> = {
 };
 
 const Shell: React.FC = () => {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, login, logout } = useAuth();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [showBenchmark, setShowBenchmark] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [settings, setSettings] = useState<FactorySettings | null>(null);
+  const [demoRestarting, setDemoRestarting] = useState(false);
+  const [demoRestartError, setDemoRestartError] = useState<string | null>(null);
 
   const navItems = useMemo(() => (user ? ROLE_NAV[user.role] : []), [user]);
   const [activeTab, setActiveTab] = useState<string>("");
@@ -93,6 +96,45 @@ const Shell: React.FC = () => {
     if (navItems.some((n) => n.id === activeTab)) return activeTab;
     return getRoleHomeTab(user.role);
   }, [navItems, activeTab, user]);
+
+  const endInteractiveDemo = async () => {
+    try {
+      await apiFetch("/demo/end", { method: "POST" });
+    } catch (error) {
+      console.warn("Demo cleanup request failed; the workspace will still expire automatically.", error);
+    } finally {
+      clearDemoExpiryAt();
+      setDemoWorkspace(null);
+      logout();
+    }
+  };
+
+  const restartInteractiveDemo = async () => {
+    if (!user) return;
+    setDemoRestarting(true);
+    setDemoRestartError(null);
+    try {
+      const result = await apiFetch<{
+        workspace_token: string;
+        expires_in_seconds: number;
+        accounts: Record<string, string>;
+        password: string;
+      }>("/demo/start", { method: "POST" });
+      setDemoWorkspace(result.workspace_token);
+      setDemoExpiryAt(result.expires_in_seconds ?? 7200);
+      const roleEmail = result.accounts[user.role] || result.accounts.owner;
+      if (roleEmail && result.password) {
+        await login(roleEmail, result.password);
+      } else {
+        logout();
+      }
+      setRefreshKey((k) => k + 1);
+    } catch (err: any) {
+      setDemoRestartError(err.message || "Could not restart the interactive demo.");
+    } finally {
+      setDemoRestarting(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -132,7 +174,7 @@ const Shell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#FAF7F2] flex flex-col lg:flex-row print:hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 bg-slate-900 text-white flex-col justify-between p-5 shrink-0">
         <div>
@@ -257,6 +299,16 @@ const Shell: React.FC = () => {
 
       {/* Main Content */}
       <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+        {isDemoSession() && (
+          <div className="mb-4">
+            <DemoExpiryBanner
+              onRestartDemo={restartInteractiveDemo}
+              onExitDemo={endInteractiveDemo}
+              restarting={demoRestarting}
+              restartError={demoRestartError}
+            />
+          </div>
+        )}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">

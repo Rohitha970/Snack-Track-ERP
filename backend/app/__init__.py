@@ -41,6 +41,7 @@ def create_app(config_override: dict | None = None) -> Flask:
     from .routes.production import production_bp
     from .routes.sales import sales_bp
     from .routes.reports import reports_bp
+    from .routes.demo import demo_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(masters_bp)
@@ -48,9 +49,14 @@ def create_app(config_override: dict | None = None) -> Flask:
     app.register_blueprint(production_bp)
     app.register_blueprint(sales_bp)
     app.register_blueprint(reports_bp)
+    app.register_blueprint(demo_bp)
 
     @app.get("/api/health")
     def health():
         return jsonify({"status": "ok", "service": "snacktrack-api"})
+
+    if not app.config.get("DEMO_INTERNAL_APP", False):
+        from .demo_workspaces import DemoWorkspaceMiddleware
+        app.wsgi_app = DemoWorkspaceMiddleware(app.wsgi_app)
 
     return app

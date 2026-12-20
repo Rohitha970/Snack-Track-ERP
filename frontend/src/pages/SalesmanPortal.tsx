@@ -308,9 +308,13 @@ export const SalesmanPortal: React.FC<{ refreshTrigger?: number }> = ({ refreshT
               const prod = products.find((p) => p.id === Number(line.product_id));
               const unitPrice = getPrice(prod);
               return (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div key={idx} className="grid grid-cols-12 gap-2.5 items-start p-3 rounded-xl bg-slate-50 border border-slate-200">
                   <div className="col-span-12 sm:col-span-5">
+                    <label htmlFor={`sales-prod-${idx}`} className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Product <span className="text-rose-500">*</span>
+                    </label>
                     <select
+                      id={`sales-prod-${idx}`}
                       value={line.product_id}
                       onChange={(e) => {
                         const copy = [...lines];
@@ -337,7 +341,11 @@ export const SalesmanPortal: React.FC<{ refreshTrigger?: number }> = ({ refreshT
                     )}
                   </div>
                   <div className="col-span-5 sm:col-span-3">
+                    <label htmlFor={`sales-qty-${idx}`} className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Order Quantity <span className="text-rose-500">*</span>
+                    </label>
                     <input
+                      id={`sales-qty-${idx}`}
                       type="number"
                       min="1"
                       step="1"
@@ -351,7 +359,11 @@ export const SalesmanPortal: React.FC<{ refreshTrigger?: number }> = ({ refreshT
                     />
                   </div>
                   <div className="col-span-5 sm:col-span-3">
+                    <label htmlFor={`sales-unit-${idx}`} className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Unit <span className="text-rose-500">*</span>
+                    </label>
                     <select
+                      id={`sales-unit-${idx}`}
                       value={line.unit}
                       onChange={(e) => {
                         const copy = [...lines];
@@ -364,10 +376,11 @@ export const SalesmanPortal: React.FC<{ refreshTrigger?: number }> = ({ refreshT
                       <option value="carton">Cartons ({prod?.packets_per_carton || 20} pkts)</option>
                     </select>
                   </div>
-                  <div className="col-span-2 sm:col-span-1 flex justify-end">
+                  <div className="col-span-2 sm:col-span-1 flex justify-end pt-5">
                     {lines.length > 1 && (
                       <button
                         type="button"
+                        aria-label={`Remove product row ${idx + 1}`}
                         onClick={() => setLines(lines.filter((_, i) => i !== idx))}
                         className="p-2 text-rose-500 hover:bg-rose-50 rounded-lg"
                       >
@@ -380,13 +393,19 @@ export const SalesmanPortal: React.FC<{ refreshTrigger?: number }> = ({ refreshT
             })}
           </div>
 
-          <input
-            type="text"
-            placeholder="Delivery notes / visit remarks (optional)"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-          />
+          <div>
+            <label htmlFor="sales-order-notes" className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+              Delivery Notes / Visit Remarks <span className="lowercase font-normal text-slate-400">(optional)</span>
+            </label>
+            <input
+              id="sales-order-notes"
+              type="text"
+              placeholder="Delivery notes / visit remarks (optional)"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+            />
+          </div>
 
           <div className="p-4 rounded-xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -430,17 +449,23 @@ export const SalesmanPortal: React.FC<{ refreshTrigger?: number }> = ({ refreshT
       {/* My Orders & Customer-wise Sales */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <MotionCard className="md:col-span-2 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex flex-wrap items-end justify-between gap-2 mb-3">
             <h3 className="text-base font-bold text-slate-900">My Orders &amp; Status</h3>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search order or customer..."
-                value={orderSearch}
-                onChange={(e) => setOrderSearch(e.target.value)}
-                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
-              />
+            <div>
+              <label htmlFor="salesman-order-search" className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                Search Orders
+              </label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="salesman-order-search"
+                  type="text"
+                  placeholder="Search order or customer..."
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                  className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
+                />
+              </div>
             </div>
           </div>
           <div className="space-y-3">

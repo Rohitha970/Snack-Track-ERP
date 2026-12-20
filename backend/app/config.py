@@ -20,6 +20,7 @@ class Config:
     }
     CORS_ORIGINS = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if origin.strip()]
     JSON_SORT_KEYS = False
+    DEMO_ENABLED = os.getenv("DEMO_ENABLED", "true").lower() == "true"
     MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH", str(2 * 1024 * 1024)))
     BOOTSTRAP_OWNER_EMAIL = os.getenv("BOOTSTRAP_OWNER_EMAIL", "").strip().lower()
     BOOTSTRAP_OWNER_NAME = os.getenv("BOOTSTRAP_OWNER_NAME", "").strip()
