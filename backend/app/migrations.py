@@ -101,7 +101,7 @@ def run_safe_migrations():
         if "delivery_status" not in inv_cols:
             stmts.append("ALTER TABLE invoices ADD COLUMN delivery_status VARCHAR(30) NOT NULL DEFAULT 'PENDING'")
         if "delivered_at" not in inv_cols:
-            stmts.append("ALTER TABLE invoices ADD COLUMN delivered_at DATETIME")
+            stmts.append("ALTER TABLE invoices ADD COLUMN delivered_at TIMESTAMP")
         if "dispatch_notes" not in inv_cols:
             stmts.append("ALTER TABLE invoices ADD COLUMN dispatch_notes TEXT")
         for sql in stmts:

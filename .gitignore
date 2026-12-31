@@ -52,3 +52,5 @@ backend/stock_check.py
 
 # Local database diagnostic script
 /backend/debug_db.py
+.vercel
+.env*.local
